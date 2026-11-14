@@ -1,0 +1,450 @@
+.chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+}
+
+/* ── Header ─────────────────────────────────────────────────────────── */
+.header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 10px 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+.title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Thread ─────────────────────────────────────────────────────────── */
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.thread {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 20px 16px 24px;
+}
+
+.welcome {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 36px 8px 12px;
+  text-align: center;
+}
+.welcome h2 {
+  margin: 12px 0 4px;
+  font-size: 20px;
+  font-weight: 600;
+}
+.welcome p {
+  margin: 0;
+  color: var(--text-2);
+}
+.welcomeIcon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.suggestions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 8px;
+  width: 100%;
+  max-width: 560px;
+  margin-top: 24px;
+}
+.suggestion {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text-2);
+  text-align: left;
+  transition: background var(--ease), border-color var(--ease), color var(--ease);
+}
+.suggestion:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+/* ── Messages ───────────────────────────────────────────────────────── */
+.userRow {
+  display: flex;
+  justify-content: flex-end;
+}
+.userColumn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: min(85%, 620px);
+}
+.userBubble {
+  padding: 9px 14px;
+  border-radius: var(--radius-lg) var(--radius-lg) 4px var(--radius-lg);
+  background: var(--user-bubble);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.assistantRow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 28px;
+  margin-left: -6px;
+  opacity: 0;
+  transition: opacity var(--ease);
+}
+.actionsRight {
+  margin: 0 -6px 0 0;
+}
+.userRow:hover .actions,
+.assistantRow:hover .actions,
+.actions:focus-within,
+.assistantRow:last-child .actions {
+  opacity: 1;
+}
+.meta {
+  padding: 0 6px;
+  color: var(--text-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.attachments {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.attachment,
+.attachmentPlaceholder {
+  display: block;
+  width: 120px;
+  height: 120px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.attachment img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.editBox {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(560px, 80vw);
+}
+.editArea {
+  min-height: 60px;
+  max-height: 300px;
+  resize: none;
+}
+.editActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.reasoning {
+  align-self: flex-start;
+  max-width: 100%;
+}
+.reasoningToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 2px 2px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-3);
+  font-size: 13px;
+}
+.reasoningToggle:hover {
+  color: var(--text-2);
+}
+.reasoningBody {
+  margin: 4px 0 4px 8px;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--border);
+  color: var(--text-2);
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+.shimmer {
+  background: linear-gradient(90deg, var(--text-3) 30%, var(--text) 50%, var(--text-3) 70%);
+  background-size: 200% 100%;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 1.6s linear infinite;
+}
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+.typing {
+  display: flex;
+  gap: 4px;
+  padding: 10px 0;
+}
+.typing span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-3);
+  animation: bounce 1.2s infinite ease-in-out;
+}
+.typing span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.typing span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes bounce {
+  0%,
+  80%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+.streamingText :global(.md) > :last-child::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 1em;
+  margin-left: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  vertical-align: -2px;
+  animation: blink 1s steps(2) infinite;
+}
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.errorBox {
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+  color: var(--text);
+}
+.errorBox > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--danger);
+}
+.errorBox > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.notice {
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-style: italic;
+}
+
+/* ── Composer ───────────────────────────────────────────────────────── */
+.composerWrap {
+  flex: none;
+  width: 100%;
+  max-width: 792px;
+  margin: 0 auto;
+  padding: 0 16px 14px;
+}
+.keyWarning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 6px 6px 6px 12px;
+  border-radius: var(--radius);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 13px;
+}
+.keyWarning span {
+  flex: 1;
+}
+
+.composer {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--ease), box-shadow var(--ease);
+}
+.composer:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent);
+}
+.composer[data-dragging] {
+  border-style: dashed;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.pendingImages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px 0;
+}
+.pendingImage {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.pendingImage img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.removeImage {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.65);
+  color: #fff;
+}
+
+.input {
+  width: 100%;
+  min-height: 44px;
+  max-height: 220px;
+  padding: 12px 14px 4px;
+  border: 0;
+  background: transparent;
+  line-height: 1.5;
+  resize: none;
+}
+.input:focus {
+  outline: none;
+  box-shadow: none;
+}
+.input::placeholder {
+  color: var(--text-3);
+}
+
+.composerBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 8px;
+}
+.hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sendButton {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  transition: background var(--ease), opacity var(--ease);
+}
+.sendButton:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+.sendButton:disabled {
+  opacity: 0.35;
+}
+.stopButton {
+  background: var(--text);
+  color: var(--bg);
+}
+.stopButton:hover:not(:disabled) {
+  background: var(--text-2);
+}
+
+@media (max-width: 560px) {
+  .thread {
+    padding: 16px 12px 20px;
+  }
+  .composerWrap {
+    padding: 0 10px 10px;
+  }
+  .userColumn {
+    max-width: 92%;
+  }
+}

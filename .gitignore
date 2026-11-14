@@ -22,3 +22,11 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Build artifacts
+litechat-*.zip
+*.tsbuildinfo
+.vite
+
+# Internal notes and audits (not published)
+docs/

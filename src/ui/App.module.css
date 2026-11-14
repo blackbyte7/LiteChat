@@ -1,0 +1,48 @@
+.app {
+  position: relative;
+  display: flex;
+  height: 100%;
+  overflow: hidden;
+}
+
+.sidebarSlot {
+  flex: none;
+  height: 100%;
+}
+
+.drawer {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 40;
+  box-shadow: var(--shadow-md);
+  animation: slide 160ms ease-out;
+}
+@keyframes slide {
+  from {
+    transform: translateX(-16px);
+    opacity: 0;
+  }
+}
+.scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 39;
+  background: rgb(0 0 0 / 0.3);
+}
+
+.main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.settingsScroll {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.loading {
+  flex: 1;
+}
