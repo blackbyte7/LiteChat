@@ -1,4 +1,4 @@
-import type { ApiKeys, Chat, ChatSummary, Settings } from './types';
+import type { ApiKeys, Chat, ChatSummary, ProviderId, RemoteModelList, RemoteModels, Settings } from './types';
 import { normalizeKeys, normalizeSettings } from './settings';
 
 /**
@@ -7,7 +7,9 @@ import { normalizeKeys, normalizeSettings } from './settings';
  *   apiKeys         ApiKeys          (never synced)
  *   chatIndex       ChatSummary[]    newest first
  *   chat:<id>       Chat
- *   img:<id>        data URL string  (immutable once written)
+ *   img:<id>        image data URL   (immutable once written)
+ *   file:<id>       PDF/text data URL (immutable once written)
+ *   remoteModels    RemoteModels     models listed by each provider's API
  *   schemaVersion   number
  *
  * Chats are written only by the service worker, so streaming updates and UI
@@ -17,11 +19,14 @@ export const KEY_SETTINGS = 'settings';
 export const KEY_API_KEYS = 'apiKeys';
 export const KEY_INDEX = 'chatIndex';
 export const KEY_SCHEMA = 'schemaVersion';
-export const SCHEMA_VERSION = 1;
+export const KEY_REMOTE_MODELS = 'remoteModels';
+export const SCHEMA_VERSION = 2;
 
 export const chatKey = (id: string) => `chat:${id}`;
 export const imageKey = (id: string) => `img:${id}`;
+export const fileKey = (id: string) => `file:${id}`;
 export const isChatKey = (key: string) => key.startsWith('chat:');
+const isBlobKey = (key: string) => key.startsWith('img:') || key.startsWith('file:');
 
 /** The subset of chrome.storage.StorageArea used here (lets tests pass a fake). */
 export interface KV {
@@ -86,6 +91,36 @@ export async function saveImages(images: Record<string, string>, area: KV = loca
   if (Object.keys(items).length) await area.set(items);
 }
 
+export async function getFiles(ids: string[], area: KV = local()): Promise<Record<string, string>> {
+  if (ids.length === 0) return {};
+  const r = await area.get(ids.map(fileKey));
+  const out: Record<string, string> = {};
+  for (const id of ids) {
+    const v = r[fileKey(id)];
+    if (typeof v === 'string') out[id] = v;
+  }
+  return out;
+}
+
+export async function saveFiles(files: Record<string, string>, area: KV = local()): Promise<void> {
+  const items: Record<string, unknown> = {};
+  for (const [id, dataUrl] of Object.entries(files)) items[fileKey(id)] = dataUrl;
+  if (Object.keys(items).length) await area.set(items);
+}
+
+export async function getRemoteModels(area: KV = local()): Promise<RemoteModels> {
+  const r = await area.get(KEY_REMOTE_MODELS);
+  const v = r[KEY_REMOTE_MODELS];
+  return v && typeof v === 'object' ? (v as RemoteModels) : {};
+}
+
+export async function saveRemoteModels(provider: ProviderId, list: RemoteModelList | null, area: KV = local()) {
+  const all = await getRemoteModels(area);
+  if (list) all[provider] = list;
+  else delete all[provider];
+  await area.set({ [KEY_REMOTE_MODELS]: all });
+}
+
 export function summarize(chat: Chat): ChatSummary {
   return {
     id: chat.id,
@@ -125,16 +160,25 @@ export function imageIdsOf(chat: Chat): string[] {
   return chat.messages.flatMap((m) => m.images ?? []);
 }
 
+export function fileIdsOf(chat: Chat): string[] {
+  return chat.messages.flatMap((m) => (m.files ?? []).map((f) => f.id));
+}
+
+/** Storage keys of every image and file a chat references. */
+export function attachmentKeysOf(chat: Chat): string[] {
+  return [...imageIdsOf(chat).map(imageKey), ...fileIdsOf(chat).map(fileKey)];
+}
+
 export async function removeChat(id: string, area: KV = local()): Promise<void> {
   const chat = await getChat(id, area);
   const index = await getChatIndex(area);
   await area.set({ [KEY_INDEX]: index.filter((s) => s.id !== id) });
-  await area.remove([chatKey(id), ...(chat ? imageIdsOf(chat).map(imageKey) : [])]);
+  await area.remove([chatKey(id), ...(chat ? attachmentKeysOf(chat) : [])]);
 }
 
 export async function removeAllChats(area: KV = local()): Promise<void> {
   const all = await area.get(null);
-  const keys = Object.keys(all).filter((k) => isChatKey(k) || k.startsWith('img:'));
+  const keys = Object.keys(all).filter((k) => isChatKey(k) || isBlobKey(k));
   await area.set({ [KEY_INDEX]: [] });
   if (keys.length) await area.remove(keys);
 }

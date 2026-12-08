@@ -4,9 +4,10 @@ import type {
   ResponseInputItem,
   ResponseInputContent,
 } from 'openai/resources/responses/responses';
-import { normalizeTurns, type HistoryMessage, type Provider, type ProviderRequest, type StreamEvent } from './types';
+import type { RemoteModel } from '../../lib/types';
+import { normalizeTurns, type HistoryMessage, type Provider, type ProviderAuth, type ProviderRequest, type StreamEvent } from './types';
 
-function client(apiKey: string): OpenAI {
+function client({ apiKey }: ProviderAuth): OpenAI {
   return new OpenAI({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 2 });
 }
 
@@ -14,6 +15,7 @@ export function toOpenAIInput(history: HistoryMessage[]): ResponseInputItem[] {
   return normalizeTurns(history).map((m): ResponseInputItem => {
     if (m.role === 'assistant') return { type: 'message', role: 'assistant', content: m.text };
     const content: ResponseInputContent[] = [];
+    for (const doc of m.documents) content.push({ type: 'input_file', filename: doc.name, file_data: doc.dataUrl });
     if (m.text.trim()) content.push({ type: 'input_text', text: m.text });
     for (const img of m.images) content.push({ type: 'input_image', image_url: img.dataUrl, detail: 'auto' });
     return { type: 'message', role: 'user', content };
@@ -40,9 +42,15 @@ export function buildOpenAIParams(req: ProviderRequest): ResponseCreateParamsStr
   return params;
 }
 
+/** Ids from /v1/models that are chat models (not embeddings, audio, image, moderation…). */
+export function isOpenAIChatModel(id: string): boolean {
+  if (!/^(gpt-|o\d|chatgpt-)/.test(id)) return false;
+  return !/(embedding|audio|realtime|transcribe|tts|whisper|image|search|moderation|instruct|codex|live|translate)/.test(id);
+}
+
 export const openaiProvider: Provider = {
   async *stream(req: ProviderRequest, signal: AbortSignal): AsyncGenerator<StreamEvent> {
-    const stream = await client(req.apiKey).responses.create(buildOpenAIParams(req), { signal });
+    const stream = await client(req).responses.create(buildOpenAIParams(req), { signal });
     let note: string | undefined;
 
     for await (const event of stream) {
@@ -85,7 +93,15 @@ export const openaiProvider: Provider = {
     yield { type: 'finish', note };
   },
 
-  async testKey(apiKey: string, signal: AbortSignal): Promise<void> {
-    await client(apiKey).models.list({ signal });
+  async testKey(auth, signal) {
+    await client(auth).models.list({ signal });
+  },
+
+  async listModels(auth, signal): Promise<RemoteModel[]> {
+    const out: RemoteModel[] = [];
+    for await (const m of client(auth).models.list({ signal })) {
+      if (isOpenAIChatModel(m.id)) out.push({ id: m.id });
+    }
+    return out.sort((a, b) => b.id.localeCompare(a.id));
   },
 };

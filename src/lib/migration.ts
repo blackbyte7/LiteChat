@@ -1,5 +1,5 @@
-import type { Chat, ChatMessage, ModelRef, ProviderId, Settings } from './types';
-import { defaultModelFor, findBuiltinModel } from './models';
+import type { Chat, ChatMessage, ChatSummary, ModelRef, ProviderId, Settings } from './types';
+import { BUILTIN_MODELS, canonicalRef, findBuiltinModel } from './models';
 import { DEFAULT_SETTINGS, EMPTY_KEYS } from './settings';
 import {
   KEY_API_KEYS,
@@ -51,8 +51,8 @@ function mapProvider(p: string | undefined): ProviderId {
 /** Retired model ids are moved to the provider's current default. */
 function mapModel(provider: ProviderId, model: string | undefined): ModelRef {
   const ref = { provider, model: model ?? '' };
-  if (findBuiltinModel(ref)) return ref;
-  const d = defaultModelFor(provider);
+  if (findBuiltinModel(ref)) return canonicalRef(ref);
+  const d = BUILTIN_MODELS.find((m) => m.provider === provider) ?? BUILTIN_MODELS[0]!;
   return { provider: d.provider, model: d.model };
 }
 
@@ -129,26 +129,70 @@ export function convertLegacySettings(params: unknown, darkMode: unknown): Setti
   };
 }
 
+/** Rewrite retired model ids (see MODEL_ALIASES) in one chat. Returns null when nothing changed. */
+export function canonicalizeChat(chat: Chat): Chat | null {
+  let changed = false;
+  const fix = (ref: ModelRef): ModelRef => {
+    const next = canonicalRef(ref);
+    if (next !== ref) changed = true;
+    return next;
+  };
+  const next: Chat = {
+    ...chat,
+    model: fix(chat.model),
+    messages: chat.messages.map((m) => (m.model ? { ...m, model: fix(m.model) } : m)),
+  };
+  return changed ? next : null;
+}
+
 /**
- * One-time migration from the v0.3 layout:
- *  - API keys move from storage.sync (uploaded to the Google account) to storage.local
- *  - the single `chatHistory` array is split into per-chat and per-image keys
- *  - old model ids are mapped to current models
+ * Storage migrations, run by the worker on startup.
+ *  v0 → v1 (from LiteChat 0.3): API keys move from storage.sync (uploaded to the
+ *    Google account) to storage.local; the single `chatHistory` array is split
+ *    into per-chat and per-image keys; old model ids map to current models.
+ *  v1 → v2: retired model ids (gpt-6-astra, gpt-6.1-sol, gemini-4-argon) are
+ *    rewritten to their replacements.
  */
 export async function migrateStorage(local: KV, sync: KV | null): Promise<{ migratedChats: number }> {
-  const meta = await local.get([KEY_SCHEMA, KEY_SETTINGS, KEY_API_KEYS, LEGACY_CHAT_HISTORY]);
-  if (meta[KEY_SCHEMA] === SCHEMA_VERSION) return { migratedChats: 0 };
+  const meta = await local.get([KEY_SCHEMA, KEY_SETTINGS, KEY_API_KEYS, KEY_INDEX, LEGACY_CHAT_HISTORY]);
+  const version = typeof meta[KEY_SCHEMA] === 'number' ? (meta[KEY_SCHEMA] as number) : 0;
+  if (version >= SCHEMA_VERSION) return { migratedChats: 0 };
 
+  let migratedChats = 0;
+  if (version < 1) migratedChats = await migrateFromLegacy(local, sync, meta);
+  if (version < 2) await canonicalizeAll(local);
+  await local.set({ [KEY_SCHEMA]: SCHEMA_VERSION });
+  return { migratedChats };
+}
+
+async function canonicalizeAll(local: KV): Promise<void> {
+  const r = await local.get([KEY_INDEX, KEY_SETTINGS]);
+  const index = Array.isArray(r[KEY_INDEX]) ? (r[KEY_INDEX] as ChatSummary[]) : [];
+  const items: Record<string, unknown> = {};
+  const chats = await local.get(index.map((s) => chatKey(s.id)));
+  for (const value of Object.values(chats)) {
+    const fixed = canonicalizeChat(value as Chat);
+    if (fixed) items[chatKey(fixed.id)] = fixed;
+  }
+  if (index.length) items[KEY_INDEX] = index.map((s) => ({ ...s, model: canonicalRef(s.model) }));
+  const settings = r[KEY_SETTINGS] as { defaultModel?: ModelRef | null } | undefined;
+  if (settings?.defaultModel) items[KEY_SETTINGS] = { ...settings, defaultModel: canonicalRef(settings.defaultModel) };
+  if (Object.keys(items).length) await local.set(items);
+}
+
+async function migrateFromLegacy(local: KV, sync: KV | null, meta: Record<string, unknown>): Promise<number> {
   const legacySync = sync ? await sync.get([LEGACY_API_KEYS, LEGACY_PARAMS, LEGACY_DARK_MODE]) : {};
   const items: Record<string, unknown> = {};
 
-  // Settings
-  if (meta[KEY_SETTINGS] === undefined) {
+  // Only write what v0.3 actually left behind: on a fresh install nothing is
+  // written, so a key the user saves in the first moments can't be overwritten.
+  const hasLegacySettings = legacySync[LEGACY_PARAMS] !== undefined || legacySync[LEGACY_DARK_MODE] !== undefined;
+  if (meta[KEY_SETTINGS] === undefined && hasLegacySettings) {
     items[KEY_SETTINGS] = convertLegacySettings(legacySync[LEGACY_PARAMS], legacySync[LEGACY_DARK_MODE]);
   }
 
   // API keys: keep anything already in local, else take the old synced keys.
-  if (meta[KEY_API_KEYS] === undefined) {
+  if (meta[KEY_API_KEYS] === undefined && legacySync[LEGACY_API_KEYS] !== undefined) {
     const old = (legacySync[LEGACY_API_KEYS] ?? {}) as Record<string, string | undefined>;
     items[KEY_API_KEYS] = {
       ...EMPTY_KEYS,
@@ -173,10 +217,8 @@ export async function migrateStorage(local: KV, sync: KV | null): Promise<{ migr
     migratedChats = converted.length;
   }
 
-  items[KEY_SCHEMA] = SCHEMA_VERSION;
-  await local.set(items);
-
+  if (Object.keys(items).length) await local.set(items);
   if (Array.isArray(history)) await local.remove(LEGACY_CHAT_HISTORY);
   if (sync) await sync.remove([LEGACY_API_KEYS, LEGACY_PARAMS, LEGACY_DARK_MODE]);
-  return { migratedChats };
+  return migratedChats;
 }

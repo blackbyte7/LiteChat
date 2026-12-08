@@ -1,10 +1,12 @@
 import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
+import react, { reactCompilerPreset } from '@vitejs/plugin-react';
+import babel from '@rolldown/plugin-babel';
 import { crx } from '@crxjs/vite-plugin';
 import manifest from './manifest.config.ts';
 
 export default defineConfig({
-  plugins: [react(), crx({ manifest })],
+  // React Compiler (stable Babel build) memoizes components automatically.
+  plugins: [react(), babel({ presets: [reactCompilerPreset()] }), crx({ manifest })],
   build: {
     target: 'chrome116',
     outDir: 'dist',

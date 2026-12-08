@@ -193,3 +193,31 @@
     flex-basis: 100%;
   }
 }
+
+.modelStatus {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 12.5px;
+}
+.notice span {
+  flex: 1;
+}
+
+.dataHint {
+  color: var(--text-3);
+  font-size: 12px;
+}

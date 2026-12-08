@@ -220,6 +220,13 @@ a {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
 }
+/* A disabled primary button must not read as the call to action. */
+.btn-primary:disabled {
+  opacity: 1;
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text-3);
+}
 .btn-danger {
   color: var(--danger);
 }

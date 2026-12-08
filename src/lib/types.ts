@@ -1,8 +1,8 @@
-export type ProviderId = 'openai' | 'anthropic' | 'gemini';
+export type ProviderId = 'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'ollama';
 
-export const PROVIDERS: readonly ProviderId[] = ['anthropic', 'openai', 'gemini'];
+export const PROVIDERS: readonly ProviderId[] = ['anthropic', 'openai', 'gemini', 'openrouter', 'ollama'];
 
-/** Union of the reasoning-effort levels used by the three providers. */
+/** Union of the reasoning-effort levels used by the providers. */
 export type Effort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 /** "default" means: do not send an effort parameter, use the model's own default. */
@@ -19,6 +19,8 @@ export interface ModelInfo extends ModelRef {
   contextWindow: number;
   maxOutput: number;
   vision: boolean;
+  /** Accepts PDF documents. */
+  documents: boolean;
   /** Effort levels the model accepts. Empty = do not send effort (unknown model). */
   efforts: Effort[];
   /** The level the API uses when effort is omitted. */
@@ -27,8 +29,10 @@ export interface ModelInfo extends ModelRef {
   fallbacks?: boolean;
   /** Model emits reasoning that can be summarized. */
   reasoning: boolean;
-  /** Added by the user, not part of the built-in registry. */
+  /** Not in the built-in registry: added by the user or listed by the provider. */
   custom?: boolean;
+  /** Listed by the provider's models endpoint (as opposed to typed in by the user). */
+  remote?: boolean;
 }
 
 export type MessageStatus = 'streaming' | 'done' | 'stopped' | 'error' | 'interrupted';
@@ -38,6 +42,14 @@ export interface TokenUsage {
   output: number;
 }
 
+/** A non-image attachment (PDF or text file). The data lives under `file:<id>` as a data URL. */
+export interface FileAttachment {
+  id: string;
+  name: string;
+  mediaType: string;
+  size: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -45,6 +57,7 @@ export interface ChatMessage {
   createdAt: string;
   /** Image ids; the data lives under `img:<id>` in storage. */
   images?: string[];
+  files?: FileAttachment[];
   editedAt?: string;
   // Assistant-only fields
   model?: ModelRef;
@@ -62,6 +75,8 @@ export interface Chat {
   id: string;
   title: string;
   model: ModelRef;
+  /** Overrides the global system prompt for this chat when set. */
+  systemPrompt?: string;
   createdAt: string;
   updatedAt: string;
   messages: ChatMessage[];
@@ -94,5 +109,22 @@ export interface Settings {
   systemPrompt: string;
   sendOnEnter: boolean;
   showReasoning: boolean;
+  /** Base URL of the local Ollama server. */
+  ollamaUrl: string;
   providers: Record<ProviderId, ProviderSettings>;
 }
+
+/** A model reported by a provider's models endpoint. */
+export interface RemoteModel {
+  id: string;
+  name?: string;
+  contextWindow?: number;
+  vision?: boolean;
+}
+
+export interface RemoteModelList {
+  fetchedAt: string;
+  models: RemoteModel[];
+}
+
+export type RemoteModels = Partial<Record<ProviderId, RemoteModelList>>;

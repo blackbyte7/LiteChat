@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react';
 import { send } from '../lib/protocol';
 import { pickNewChatModel } from '../lib/settings';
-import { useApiKeys, useChat, useChatIndex, useSettings } from './hooks/useStorage';
+import { useApiKeys, useChat, useChatIndex, useRemoteModels, useSettings } from './hooks/useStorage';
 import { applyTheme } from './theme';
 import { ChatView } from './components/ChatView';
 import { SettingsPanel } from './components/SettingsPanel';
@@ -36,6 +36,7 @@ export function App({ view }: { view: View }) {
   const { value: index, loaded: indexLoaded } = useChatIndex();
   const { value: settings, loaded: settingsLoaded } = useSettings();
   const { value: keys } = useApiKeys();
+  const { value: remote } = useRemoteModels();
   const [selectedId, setSelectedId] = useState<string | null>(readActive);
   const [showSettings, setShowSettings] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -69,7 +70,7 @@ export function App({ view }: { view: View }) {
     if (creating.current) return;
     creating.current = true;
     try {
-      const model = settings.defaultModel ?? chat?.model ?? pickNewChatModel(settings, keys);
+      const model = settings.defaultModel ?? chat?.model ?? pickNewChatModel(settings, keys, remote);
       const { chatId } = await send({ type: 'createChat', model });
       select(chatId);
     } catch (err) {
@@ -80,7 +81,7 @@ export function App({ view }: { view: View }) {
   };
 
   // Make sure there is always a chat to show.
-  const firstChatModel = useEffectEvent(() => settings.defaultModel ?? pickNewChatModel(settings, keys));
+  const firstChatModel = useEffectEvent(() => settings.defaultModel ?? pickNewChatModel(settings, keys, remote));
   const empty = indexLoaded && settingsLoaded && index.length === 0 && !(selectionValid && selected.value);
   useEffect(() => {
     if (!empty || creating.current) return;
@@ -125,13 +126,14 @@ export function App({ view }: { view: View }) {
       <main className={styles.main}>
         {showSettings ? (
           <div className={styles.settingsScroll}>
-            <SettingsPanel settings={settings} keys={keys} onClose={() => setShowSettings(false)} />
+            <SettingsPanel settings={settings} keys={keys} remote={remote} onClose={() => setShowSettings(false)} />
           </div>
         ) : ready && chat ? (
           <ChatView
             chat={chat}
             settings={settings}
             keys={keys}
+            remote={remote}
             onOpenSettings={openSettings}
             onToggleSidebar={narrow ? () => setSidebarOpen(true) : undefined}
           />

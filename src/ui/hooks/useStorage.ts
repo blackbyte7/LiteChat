@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import type { ApiKeys, Chat, ChatSummary, Settings } from '../../lib/types';
+import type { ApiKeys, Chat, ChatSummary, RemoteModels, Settings } from '../../lib/types';
 import { DEFAULT_SETTINGS, EMPTY_KEYS, normalizeKeys, normalizeSettings } from '../../lib/settings';
-import { KEY_API_KEYS, KEY_INDEX, KEY_SETTINGS, chatKey, getImage } from '../../lib/storage';
+import { KEY_API_KEYS, KEY_INDEX, KEY_REMOTE_MODELS, KEY_SETTINGS, chatKey, getImage } from '../../lib/storage';
 
 /**
  * Subscribe to one chrome.storage.local key. Every page (popup, side panel,
@@ -42,11 +42,14 @@ function useStorageKey<T>(key: string | null, parse: (raw: unknown) => T, initia
 const parseIndex = (raw: unknown): ChatSummary[] => (Array.isArray(raw) ? (raw as ChatSummary[]) : []);
 const parseChat = (raw: unknown): Chat | null => (raw && typeof raw === 'object' ? (raw as Chat) : null);
 const NO_CHATS: ChatSummary[] = [];
+const NO_REMOTE: RemoteModels = {};
+const parseRemote = (raw: unknown): RemoteModels => (raw && typeof raw === 'object' ? (raw as RemoteModels) : NO_REMOTE);
 
 export const useChatIndex = () => useStorageKey(KEY_INDEX, parseIndex, NO_CHATS);
 export const useChat = (id: string | null) => useStorageKey(id ? chatKey(id) : null, parseChat, null);
 export const useSettings = () => useStorageKey<Settings>(KEY_SETTINGS, normalizeSettings, DEFAULT_SETTINGS);
 export const useApiKeys = () => useStorageKey<ApiKeys>(KEY_API_KEYS, normalizeKeys, EMPTY_KEYS);
+export const useRemoteModels = () => useStorageKey<RemoteModels>(KEY_REMOTE_MODELS, parseRemote, NO_REMOTE);
 
 // Images are immutable once written, so a page-lifetime cache is safe.
 const imageCache = new Map<string, Promise<string | null>>();

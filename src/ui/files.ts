@@ -1,8 +1,61 @@
-export const MAX_IMAGES = 4;
+export const MAX_ATTACHMENTS = 6;
 const MAX_SIDE = 2048;
 const KEEP_ORIGINAL_BYTES = 1_500_000;
 const ACCEPTED = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
-export const ACCEPT_ATTRIBUTE = ACCEPTED.join(',');
+const MAX_PDF_BYTES = 20 * 1024 * 1024;
+const MAX_TEXT_BYTES = 1024 * 1024;
+
+/** Text and code files are sent inline as text, so any model can read them. */
+const TEXT_EXTENSIONS = [
+  'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'jsonl', 'xml', 'yaml', 'yml', 'toml', 'ini', 'log', 'html', 'css',
+  'js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'py', 'rb', 'go', 'rs', 'java', 'kt', 'c', 'h', 'cpp', 'hpp', 'cs', 'php',
+  'swift', 'sh', 'ps1', 'sql', 'vue', 'svelte', 'lua', 'r', 'scala', 'dart', 'tex',
+];
+
+export const ACCEPT_ATTRIBUTE = [...ACCEPTED, 'application/pdf', '.pdf', ...TEXT_EXTENSIONS.map((e) => '.' + e)].join(',');
+
+export type AttachmentKind = 'image' | 'pdf' | 'text';
+
+export function attachmentKind(file: File): AttachmentKind | null {
+  if (file.type.startsWith('image/')) return 'image';
+  if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) return 'pdf';
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  if (file.type.startsWith('text/') || TEXT_EXTENSIONS.includes(ext)) return 'text';
+  return null;
+}
+
+export interface PreparedFile {
+  dataUrl: string;
+  name: string;
+  mediaType: string;
+  size: number;
+}
+
+/** Read a PDF or text file into a data URL for storage. */
+export async function prepareFile(file: File, kind: 'pdf' | 'text'): Promise<PreparedFile> {
+  if (kind === 'pdf') {
+    if (file.size > MAX_PDF_BYTES) throw new Error(`“${file.name}” is larger than 20 MB.`);
+    const dataUrl = await readAsDataUrl(new Blob([file], { type: 'application/pdf' }));
+    return { dataUrl, name: file.name, mediaType: 'application/pdf', size: file.size };
+  }
+  if (file.size > MAX_TEXT_BYTES) throw new Error(`“${file.name}” is larger than 1 MB of text.`);
+  const dataUrl = await readAsDataUrl(new Blob([file], { type: 'text/plain;charset=utf-8' }));
+  return { dataUrl, name: file.name, mediaType: file.type || 'text/plain', size: file.size };
+}
+
+export function formatBytes(n: number): string {
+  if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${n} B`;
+}
+
+/** Open a stored data URL (e.g. a PDF) in a new tab; Chrome blocks navigating to data: URLs directly. */
+export async function openDataUrl(dataUrl: string) {
+  const blob = await (await fetch(dataUrl)).blob();
+  const url = URL.createObjectURL(blob);
+  window.open(url, '_blank', 'noopener');
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
 
 function readAsDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {

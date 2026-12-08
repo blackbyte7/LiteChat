@@ -3,12 +3,15 @@ import { PROVIDER_LABELS } from '../../lib/models';
 import { anthropicProvider } from './anthropic';
 import { openaiProvider } from './openai';
 import { geminiProvider } from './gemini';
+import { ollamaProvider, openrouterProvider } from './compat';
 import type { Provider } from './types';
 
 export const providers: Record<ProviderId, Provider> = {
   anthropic: anthropicProvider,
   openai: openaiProvider,
   gemini: geminiProvider,
+  openrouter: openrouterProvider,
+  ollama: ollamaProvider,
 };
 
 function statusOf(err: unknown): number | undefined {
@@ -36,12 +39,22 @@ export function friendlyError(provider: ProviderId, err: unknown): string {
   const label = PROVIDER_LABELS[provider];
   const status = statusOf(err);
   const detail = rawMessage(err).replace(/\s+/g, ' ').trim();
+  if (provider === 'ollama') {
+    if (status === 403) {
+      return 'Ollama refused the request from the extension. Start Ollama with OLLAMA_ORIGINS=chrome-extension://* and try again.';
+    }
+    if (/connection error|failed to fetch|networkerror|ECONNREFUSED/i.test(detail)) {
+      return 'Could not reach Ollama. Check that it is running and that the URL in Settings is correct.';
+    }
+  }
   switch (status) {
     case 400:
       return `${label} rejected the request: ${detail}`;
     case 401:
     case 403:
       return `${label} rejected the API key. Check it in Settings → API keys. (${status})`;
+    case 402:
+      return `${label} reports insufficient credits for this request.`;
     case 404:
       return `${label} doesn’t know this model, or your key has no access to it. (${detail})`;
     case 413:

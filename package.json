@@ -1,8 +1,8 @@
 {
   "name": "litechat",
   "private": true,
-  "version": "1.0.0",
-  "description": "A lightweight universal chat UI for OpenAI, Anthropic Claude and Google Gemini models.",
+  "version": "1.1.0",
+  "description": "A lightweight universal chat UI for Claude, GPT, Gemini, OpenRouter and local Ollama models.",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -10,19 +10,21 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && vite build",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tests",
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
     "icons": "node scripts/generate-icons.mjs",
     "zip": "npm run build && node scripts/zip.mjs",
-    "harness": "vite --config dev/vite.config.ts"
+    "harness": "vite --config dev/vite.config.ts",
+    "test:e2e": "vite build && playwright test",
+    "screenshots": "playwright test --config dev/playwright.screenshots.config.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.8.0",
-    "@google/genai": "^3.3.0",
-    "openai": "^7.57.0",
+    "@anthropic-ai/sdk": "^1.18.0",
+    "@google/genai": "^3.7.0",
+    "openai": "^7.71.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
@@ -30,19 +32,25 @@
     "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
+    "@babel/core": "^7.29.17",
     "@crxjs/vite-plugin": "^3.0.0",
     "@eslint/js": "^10.0.1",
-    "@types/chrome": "^0.3.7",
-    "@types/react": "^19.3.0",
+    "@playwright/test": "^1.65.2",
+    "@rolldown/plugin-babel": "^0.3.2",
+    "@types/babel__core": "^7.20.5",
+    "@types/chrome": "^0.3.10",
+    "@types/node": "^24.19.4",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.0",
-    "eslint": "^10.15.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "babel-plugin-react-compiler": "^1.0.0",
+    "eslint": "^10.16.0",
     "eslint-plugin-react-hooks": "^7.1.1",
-    "eslint-plugin-react-refresh": "^0.5.7",
-    "globals": "^17.14.0",
+    "eslint-plugin-react-refresh": "^0.5.8",
+    "globals": "^17.15.0",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.72.2",
-    "vite": "^8.3.8",
-    "vitest": "^5.1.0"
+    "typescript-eslint": "^8.75.0",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   }
 }

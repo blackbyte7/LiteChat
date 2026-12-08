@@ -1,15 +1,26 @@
-import type { Chat, ChatMessage } from '../lib/types';
+import type { Chat, ChatMessage, ProviderId } from '../lib/types';
+import { PROVIDERS } from '../lib/types';
 import type { Command, Response } from '../lib/protocol';
 import { migrateStorage } from '../lib/migration';
+import { sanitizeChat } from '../lib/backup';
+import { KEYLESS_PROVIDERS } from '../lib/models';
+import { hasHostAccess } from '../lib/permissions';
 import {
+  KEY_INDEX,
+  attachmentKeysOf,
+  chatKey,
+  getApiKeys,
   getChat,
   getChatIndex,
-  imageIdsOf,
-  imageKey,
+  getRemoteModels,
+  getSettings,
   local,
   putChat,
   removeAllChats,
   removeChat,
+  saveRemoteModels,
+  summarize,
+  upsertSummary,
   type KV,
 } from '../lib/storage';
 import { newId, nowIso } from '../lib/id';
@@ -18,10 +29,11 @@ import { isGenerating, markInterrupted, runGeneration, stopGeneration } from './
 import { enqueue } from './queue';
 
 const TITLE_LENGTH = 48;
+const MODEL_LIST_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-function titleFrom(text: string): string {
+function titleFrom(text: string, fallback: string): string {
   const line = text.replace(/\s+/g, ' ').trim();
-  if (!line) return 'Image';
+  if (!line) return fallback;
   return line.length > TITLE_LENGTH ? `${line.slice(0, TITLE_LENGTH - 1).trimEnd()}…` : line;
 }
 
@@ -39,10 +51,10 @@ function assertIdle(chatId: string) {
   if (isGenerating(chatId)) throw new Error('Wait for the current reply to finish, or stop it first.');
 }
 
-async function dropOrphanImages(before: Chat, after: Chat) {
-  const keep = new Set(imageIdsOf(after));
-  const orphaned = imageIdsOf(before).filter((id) => !keep.has(id));
-  if (orphaned.length) await local().remove(orphaned.map(imageKey));
+async function dropOrphanAttachments(before: Chat, after: Chat) {
+  const keep = new Set(attachmentKeysOf(after));
+  const orphaned = attachmentKeysOf(before).filter((key) => !keep.has(key));
+  if (orphaned.length) await local().remove(orphaned);
 }
 
 /** Persist `chat` with a fresh streaming placeholder and start generating in the background. */
@@ -51,6 +63,40 @@ async function startReply(chat: Chat): Promise<void> {
   const next: Chat = { ...chat, messages: [...chat.messages, assistant], updatedAt: nowIso() };
   await putChat(next);
   void runGeneration(next, assistant.id);
+}
+
+function withTimeout<T>(ms: number, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  return fn(controller.signal).finally(() => clearTimeout(timer));
+}
+
+/** Fetch and store the models a provider offers this account. */
+async function refreshModels(provider: ProviderId): Promise<number> {
+  const [keys, settings] = await Promise.all([getApiKeys(), getSettings()]);
+  const apiKey = keys[provider];
+  if (!apiKey && !KEYLESS_PROVIDERS.includes(provider)) throw new Error('Add an API key first.');
+  if (!(await hasHostAccess(provider, settings))) throw new Error('Grant access to this provider first.');
+  try {
+    const models = await withTimeout(20_000, (signal) =>
+      providers[provider].listModels({ apiKey, baseUrl: settings.ollamaUrl }, signal),
+    );
+    await saveRemoteModels(provider, { fetchedAt: nowIso(), models });
+    return models.length;
+  } catch (err) {
+    throw new Error(friendlyError(provider, err), { cause: err });
+  }
+}
+
+/** Keep model lists fresh in the background; failures are silent (the cached list stays). */
+async function refreshStaleModelLists() {
+  const [keys, remote] = await Promise.all([getApiKeys(), getRemoteModels()]);
+  for (const provider of PROVIDERS) {
+    if (!keys[provider] && !remote[provider]) continue;
+    const fetchedAt = Date.parse(remote[provider]?.fetchedAt ?? '');
+    if (Date.now() - fetchedAt < MODEL_LIST_MAX_AGE_MS) continue;
+    await refreshModels(provider).catch(() => undefined);
+  }
 }
 
 async function handle(command: Command): Promise<unknown> {
@@ -66,6 +112,7 @@ async function handle(command: Command): Promise<unknown> {
         const chat: Chat = existing
           ? { ...existing, model: command.model, updatedAt: now }
           : { id: newId(), title: 'New chat', model: command.model, createdAt: now, updatedAt: now, messages: [] };
+        delete chat.systemPrompt;
         await putChat(chat);
         return { chatId: chat.id };
       });
@@ -83,6 +130,15 @@ async function handle(command: Command): Promise<unknown> {
         await putChat({ ...chat, model: command.model });
       });
 
+    case 'setChatSystemPrompt':
+      return enqueue(async () => {
+        const chat = await requireChat(command.chatId);
+        const next: Chat = { ...chat };
+        if (command.systemPrompt === null) delete next.systemPrompt;
+        else next.systemPrompt = command.systemPrompt;
+        await putChat(next);
+      });
+
     case 'deleteChat':
       stopGeneration(command.chatId);
       return enqueue(() => removeChat(command.chatId));
@@ -96,13 +152,17 @@ async function handle(command: Command): Promise<unknown> {
         assertIdle(command.chatId);
         const chat = await requireChat(command.chatId);
         const content = command.content.trim();
-        if (!content && command.images.length === 0) throw new Error('Type a message or attach an image.');
+        if (!content && command.images.length === 0 && command.files.length === 0) {
+          throw new Error('Type a message or attach a file.');
+        }
         const user: ChatMessage = { id: newId(), role: 'user', content, createdAt: nowIso() };
         if (command.images.length) user.images = command.images;
+        if (command.files.length) user.files = command.files;
         const firstMessage = chat.messages.length === 0;
+        const fallbackTitle = command.files[0]?.name ?? 'Image';
         await startReply({
           ...chat,
-          title: firstMessage && chat.title === 'New chat' ? titleFrom(content) : chat.title,
+          title: firstMessage && chat.title === 'New chat' ? titleFrom(content, fallbackTitle) : chat.title,
           messages: [...chat.messages, user],
         });
       });
@@ -115,9 +175,9 @@ async function handle(command: Command): Promise<unknown> {
         if (index < 0) throw new Error('That message can no longer be edited.');
         const original = chat.messages[index]!;
         const edited: ChatMessage = { ...original, content: command.content.trim(), editedAt: nowIso() };
-        if (!edited.content && !edited.images?.length) throw new Error('The message cannot be empty.');
+        if (!edited.content && !edited.images?.length && !edited.files?.length) throw new Error('The message cannot be empty.');
         const next: Chat = { ...chat, messages: [...chat.messages.slice(0, index), edited] };
-        await dropOrphanImages(chat, next);
+        await dropOrphanAttachments(chat, next);
         await startReply(next);
       });
 
@@ -135,16 +195,41 @@ async function handle(command: Command): Promise<unknown> {
       stopGeneration(command.chatId);
       return undefined;
 
+    case 'importChats':
+      return enqueue(async () => {
+        // Attachments were written by the importing page; chats are validated again here.
+        let index = await getChatIndex();
+        const existing = new Set(index.map((s) => s.id));
+        const items: Record<string, unknown> = {};
+        let imported = 0;
+        let skipped = 0;
+        for (const raw of command.chats) {
+          const chat = sanitizeChat(raw);
+          if (!chat || existing.has(chat.id)) {
+            skipped++;
+            continue;
+          }
+          existing.add(chat.id);
+          items[chatKey(chat.id)] = chat;
+          index = upsertSummary(index, summarize(chat));
+          imported++;
+        }
+        if (imported) await local().set({ ...items, [KEY_INDEX]: index });
+        return { imported, skipped };
+      });
+
+    case 'refreshModels':
+      return { count: await refreshModels(command.provider) };
+
     case 'testKey': {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 15_000);
+      const settings = await getSettings();
       try {
-        await providers[command.provider].testKey(command.apiKey.trim(), controller.signal);
+        await withTimeout(15_000, (signal) =>
+          providers[command.provider].testKey({ apiKey: command.apiKey.trim(), baseUrl: settings.ollamaUrl }, signal),
+        );
         return undefined;
       } catch (err) {
         throw new Error(friendlyError(command.provider, err), { cause: err });
-      } finally {
-        clearTimeout(timer);
       }
     }
   }
@@ -166,6 +251,7 @@ async function initialize(): Promise<void> {
       if (fixed) await putChat(fixed);
     }
   });
+  void refreshStaleModelLists();
 }
 
 const ready = initialize();

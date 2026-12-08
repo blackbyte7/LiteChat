@@ -1,0 +1,7 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": ["chrome", "node"]
+  },
+  "include": ["e2e", "screenshots", "../playwright.config.ts", "../dev/playwright.screenshots.config.ts"]
+}

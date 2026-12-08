@@ -1,7 +1,9 @@
 import { memo, useEffect, useRef, useState } from 'react';
-import type { ChatMessage } from '../../lib/types';
+import type { ChatMessage, FileAttachment } from '../../lib/types';
 import { resolveModel } from '../../lib/models';
 import { formatTime } from '../../lib/format';
+import { getFiles } from '../../lib/storage';
+import { formatBytes, openDataUrl } from '../files';
 import { useImage } from '../hooks/useStorage';
 import { CopyButton, Markdown } from './Markdown';
 import { Icon } from './Icon';
@@ -14,6 +16,24 @@ function Attachment({ id }: { id: string }) {
     <a href={src} target="_blank" rel="noopener noreferrer" className={styles.attachment}>
       <img src={src} alt="Attached image" loading="lazy" />
     </a>
+  );
+}
+
+function FileChip({ file }: { file: FileAttachment }) {
+  const open = async () => {
+    const data = (await getFiles([file.id]))[file.id];
+    if (data) await openDataUrl(data);
+  };
+  return (
+    <button type="button" className={styles.fileChip} onClick={() => void open()} title={`Open ${file.name}`}>
+      <Icon name="file" size={16} />
+      <span className={styles.fileText}>
+        <span className={styles.fileName}>{file.name}</span>
+        <span className={styles.fileMeta}>
+          {file.mediaType === 'application/pdf' ? 'PDF' : 'Text'} · {formatBytes(file.size)}
+        </span>
+      </span>
+    </button>
   );
 }
 
@@ -53,7 +73,7 @@ function UserMessage({ message, busy, onEdit }: Pick<Props, 'message' | 'busy' |
   }, [editing]);
 
   const save = () => {
-    if (!draft.trim() && !message.images?.length) return;
+    if (!draft.trim() && !message.images?.length && !message.files?.length) return;
     setEditing(false);
     onEdit(message.id, draft);
   };
@@ -65,6 +85,13 @@ function UserMessage({ message, busy, onEdit }: Pick<Props, 'message' | 'busy' |
           <div className={styles.attachments}>
             {message.images.map((id) => (
               <Attachment key={id} id={id} />
+            ))}
+          </div>
+        )}
+        {message.files && message.files.length > 0 && (
+          <div className={styles.attachments}>
+            {message.files.map((f) => (
+              <FileChip key={f.id} file={f} />
             ))}
           </div>
         )}

@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { BetaMessageParam, BetaContentBlockParam, BetaMessageStreamParams } from '@anthropic-ai/sdk/resources/beta/messages/messages';
-import { normalizeTurns, type HistoryMessage, type Provider, type ProviderRequest, type StreamEvent } from './types';
+import type { RemoteModel } from '../../lib/types';
+import { normalizeTurns, type HistoryMessage, type Provider, type ProviderAuth, type ProviderRequest, type StreamEvent } from './types';
 
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 const DEFAULT_MAX_TOKENS = 64_000;
@@ -8,7 +9,7 @@ const DEFAULT_MAX_TOKENS = 64_000;
 type ImageMediaType = 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp';
 const SUPPORTED_IMAGES = new Set<string>(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
 
-function client(apiKey: string): Anthropic {
+function client({ apiKey }: ProviderAuth): Anthropic {
   // The key belongs to the user and never leaves their browser except to api.anthropic.com.
   return new Anthropic({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 2 });
 }
@@ -17,6 +18,14 @@ export function toAnthropicMessages(history: HistoryMessage[]): BetaMessageParam
   return normalizeTurns(history).map((m): BetaMessageParam => {
     if (m.role === 'assistant') return { role: 'assistant', content: m.text };
     const blocks: BetaContentBlockParam[] = [];
+    for (const doc of m.documents) {
+      if (doc.mediaType !== 'application/pdf') continue;
+      blocks.push({
+        type: 'document',
+        source: { type: 'base64', media_type: 'application/pdf', data: doc.data },
+        title: doc.name,
+      });
+    }
     for (const img of m.images) {
       if (!SUPPORTED_IMAGES.has(img.mediaType)) continue;
       blocks.push({
@@ -24,7 +33,7 @@ export function toAnthropicMessages(history: HistoryMessage[]): BetaMessageParam
         source: { type: 'base64', media_type: img.mediaType as ImageMediaType, data: img.data },
       });
     }
-    // Images first, then text (recommended order); empty text blocks are rejected.
+    // Attachments first, then text (recommended order); empty text blocks are rejected.
     if (m.text.trim()) blocks.push({ type: 'text', text: m.text });
     return { role: 'user', content: blocks };
   });
@@ -37,6 +46,9 @@ export function buildAnthropicParams(req: ProviderRequest): BetaMessageStreamPar
     model: model.model,
     max_tokens: maxTokens,
     messages: toAnthropicMessages(req.messages),
+    // Automatic prompt caching: every turn resends the whole conversation, so the
+    // shared prefix is cached and later turns read it at a fraction of the price.
+    cache_control: { type: 'ephemeral' },
   };
   if (req.systemPrompt.trim()) params.system = req.systemPrompt;
   // Sampling parameters (temperature/top_p/top_k) are rejected on API version
@@ -55,7 +67,7 @@ export function buildAnthropicParams(req: ProviderRequest): BetaMessageStreamPar
 
 export const anthropicProvider: Provider = {
   async *stream(req: ProviderRequest, signal: AbortSignal): AsyncGenerator<StreamEvent> {
-    const stream = client(req.apiKey).beta.messages.stream(buildAnthropicParams(req), { signal });
+    const stream = client(req).beta.messages.stream(buildAnthropicParams(req), { signal });
     let fallbackTo: string | undefined;
 
     for await (const event of stream) {
@@ -90,7 +102,16 @@ export const anthropicProvider: Provider = {
     yield { type: 'finish', note, servedBy };
   },
 
-  async testKey(apiKey: string, signal: AbortSignal): Promise<void> {
-    await client(apiKey).models.list({ limit: 1 }, { signal });
+  async testKey(auth, signal) {
+    await client(auth).models.list({ limit: 1 }, { signal });
+  },
+
+  async listModels(auth, signal): Promise<RemoteModel[]> {
+    const out: RemoteModel[] = [];
+    for await (const m of client(auth).models.list({ limit: 100 }, { signal })) {
+      const info = m as typeof m & { max_input_tokens?: number | null };
+      out.push({ id: m.id, name: m.display_name, contextWindow: info.max_input_tokens ?? undefined, vision: true });
+    }
+    return out;
   },
 };

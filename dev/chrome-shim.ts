@@ -63,25 +63,32 @@ const emptyArea = { get: async () => ({}), set: async () => {}, remove: async ()
         resolve(undefined);
       }),
   },
+  permissions: {
+    contains: async () => true,
+    request: async () => true,
+    onAdded: { addListener: () => {}, removeListener: () => {} },
+    onRemoved: { addListener: () => {}, removeListener: () => {} },
+  },
   windows: { getCurrent: async () => ({ id: 1 }) },
   sidePanel: { open: async () => {} },
   tabs: { create: async () => ({}) },
 };
 
 // ── Fake Anthropic streaming endpoint ───────────────────────────────────────
-const REPLY = `Here's a quick overview of **LiteChat 1.0**:
+const REPLY = `Here's what's new in **LiteChat 1.1**:
 
-1. Replies stream in the background worker, so closing the popup no longer loses them.
-2. Markdown, tables and code are rendered properly:
+1. **More providers:** OpenRouter and local Ollama, next to Claude, GPT and Gemini.
+2. **Attachments:** PDFs and text or code files, not just images.
+3. **Per-chat instructions** and **backup import**.
 
 | Provider | Default model |
 | --- | --- |
 | Anthropic | Claude Opus 5.5 |
-| OpenAI | GPT-6.1 Sol |
+| OpenAI | GPT-6.2 Sol |
 | Google | Gemini 4 Hydrogen |
 
 \`\`\`ts
-const reply = await send({ type: 'sendMessage', chatId, content, images });
+await send({ type: 'sendMessage', chatId, content, images, files });
 \`\`\`
 
 Inline \`code\` works too.`;
@@ -103,7 +110,20 @@ const realFetch = globalThis.fetch.bind(globalThis);
 globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
   if (!url.includes('api.anthropic.com')) return realFetch(input, init);
-  if (url.includes('/v1/models')) return new Response(JSON.stringify({ data: [], has_more: false }), { status: 200, headers: { 'content-type': 'application/json' } });
+  if (url.includes('/v1/models')) {
+    const data = [
+      ['claude-opus-5-5', 'Claude Opus 5.5'],
+      ['claude-sonnet-5-5', 'Claude Sonnet 5.5'],
+      ['claude-haiku-5-5', 'Claude Haiku 5.5'],
+      ['claude-fable-5-2', 'Claude Fable 5.2'],
+      ['claude-opus-5', 'Claude Opus 5'],
+      ['claude-sonnet-5', 'Claude Sonnet 5'],
+    ].map(([id, display_name]) => ({ type: 'model', id, display_name, created_at: '2026-11-01T00:00:00Z', max_input_tokens: 1_000_000 }));
+    return new Response(JSON.stringify({ data, has_more: false, first_id: data[0]!.id, last_id: data[data.length - 1]!.id }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
 
   const body = JSON.parse(String(init?.body ?? '{}')) as { model: string };
   if (body.model === 'claude-haiku-5-5') {
@@ -128,4 +148,4 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
 };
 
 // Seed a key so the composer is usable.
-void local.set({ apiKeys: { anthropic: 'sk-ant-harness', openai: '', gemini: '' } });
+void local.set({ apiKeys: { anthropic: 'sk-ant-harness', openai: '', gemini: '', openrouter: '', ollama: '' } });

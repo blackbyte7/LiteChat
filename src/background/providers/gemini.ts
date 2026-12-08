@@ -1,8 +1,8 @@
 import { GoogleGenAI, ThinkingLevel, FinishReason, type Content, type GenerateContentParameters, type Part } from '@google/genai';
-import type { Effort } from '../../lib/types';
-import { normalizeTurns, type HistoryMessage, type Provider, type ProviderRequest, type StreamEvent } from './types';
+import type { Effort, RemoteModel } from '../../lib/types';
+import { normalizeTurns, type HistoryMessage, type Provider, type ProviderAuth, type ProviderRequest, type StreamEvent } from './types';
 
-function client(apiKey: string): GoogleGenAI {
+function client({ apiKey }: ProviderAuth): GoogleGenAI {
   // The SDK sends the key in the x-goog-api-key header (v0.3 put it in the URL).
   return new GoogleGenAI({ apiKey });
 }
@@ -20,6 +20,7 @@ export function toGeminiContents(history: HistoryMessage[]): Content[] {
   return normalizeTurns(history).map((m): Content => {
     const parts: Part[] = [];
     if (m.role === 'user') {
+      for (const doc of m.documents) parts.push({ inlineData: { mimeType: doc.mediaType, data: doc.data } });
       for (const img of m.images) parts.push({ inlineData: { mimeType: img.mediaType, data: img.data } });
     }
     if (m.text.trim()) parts.push({ text: m.text });
@@ -49,9 +50,16 @@ const FINISH_NOTES: Partial<Record<FinishReason, string>> = {
   [FinishReason.PROHIBITED_CONTENT]: 'Gemini stopped the reply (prohibited content).',
 };
 
+/** Text-generation models only (not embeddings, TTS, image, live or audio models). */
+export function isGeminiChatModel(id: string, actions: string[] | undefined): boolean {
+  if (!id.startsWith('gemini-')) return false;
+  if (actions && !actions.includes('generateContent')) return false;
+  return !/(embedding|tts|image|live|audio|transcribe|translate|robotics|computer-use)/.test(id);
+}
+
 export const geminiProvider: Provider = {
   async *stream(req: ProviderRequest, signal: AbortSignal): AsyncGenerator<StreamEvent> {
-    const stream = await client(req.apiKey).models.generateContentStream(buildGeminiParams(req, signal));
+    const stream = await client(req).models.generateContentStream(buildGeminiParams(req, signal));
     let note: string | undefined;
     let usage: { input: number; output: number } | undefined;
     let lastWasThought = false;
@@ -85,7 +93,18 @@ export const geminiProvider: Provider = {
     yield { type: 'finish', note };
   },
 
-  async testKey(apiKey: string, signal: AbortSignal): Promise<void> {
-    await client(apiKey).models.list({ config: { pageSize: 1, abortSignal: signal } });
+  async testKey(auth, signal) {
+    await client(auth).models.list({ config: { pageSize: 1, abortSignal: signal } });
+  },
+
+  async listModels(auth, signal): Promise<RemoteModel[]> {
+    const out: RemoteModel[] = [];
+    const pager = await client(auth).models.list({ config: { pageSize: 100, abortSignal: signal } });
+    for await (const m of pager) {
+      const id = (m.name ?? '').replace(/^models\//, '');
+      if (!isGeminiChatModel(id, m.supportedActions)) continue;
+      out.push({ id, name: m.displayName, contextWindow: m.inputTokenLimit, vision: true });
+    }
+    return out;
   },
 };

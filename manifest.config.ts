@@ -13,7 +13,7 @@ export default defineManifest({
   name: 'LiteChat — Universal AI Chat',
   short_name: 'LiteChat',
   version: pkg.version,
-  description: 'A lightweight chat UI for OpenAI, Anthropic Claude and Google Gemini models, using your own API keys.',
+  description: 'A lightweight chat UI for Claude, GPT, Gemini, OpenRouter and local Ollama models, using your own API keys.',
   // chrome.sidePanel.open() from a user gesture needs Chrome 116.
   minimum_chrome_version: '116',
   icons,
@@ -40,6 +40,8 @@ export default defineManifest({
     'https://api.anthropic.com/*',
     'https://generativelanguage.googleapis.com/*',
   ],
+  // Requested at runtime from Settings, only by people who use these providers.
+  optional_host_permissions: ['https://openrouter.ai/*', 'http://localhost/*', 'http://127.0.0.1/*'],
   commands: {
     _execute_action: {
       suggested_key: { default: 'Ctrl+Shift+Y', mac: 'Command+Shift+Y' },

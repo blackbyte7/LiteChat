@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
-import type { ApiKeys, Chat, ModelRef, Settings } from '../../lib/types';
-import { resolveModel } from '../../lib/models';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { ApiKeys, Chat, ModelRef, RemoteModels, Settings } from '../../lib/types';
+import { PROVIDER_LABELS, resolveModel } from '../../lib/models';
+import { isConfigured } from '../../lib/settings';
+import { useHostAccess } from '../hooks/useHostAccess';
 import { chatToMarkdown, safeFilename } from '../../lib/format';
 import { send } from '../../lib/protocol';
 import { download } from '../files';
@@ -15,6 +17,7 @@ interface Props {
   chat: Chat;
   settings: Settings;
   keys: ApiKeys;
+  remote: RemoteModels;
   onOpenSettings: () => void;
   onToggleSidebar?: () => void;
 }
@@ -28,12 +31,62 @@ const SUGGESTIONS = [
   { label: 'Draft an email', text: 'Draft a short, friendly email that ' },
 ];
 
-export function ChatView({ chat, settings, keys, onOpenSettings, onToggleSidebar }: Props) {
+function ChatInstructions({ chat, fallback, onClose }: { chat: Chat; fallback: string; onClose: () => void }) {
+  const toast = useToast();
+  const [draft, setDraft] = useState(chat.systemPrompt ?? fallback);
+  const save = async (systemPrompt: string | null) => {
+    try {
+      await send({ type: 'setChatSystemPrompt', chatId: chat.id, systemPrompt });
+      onClose();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+  return (
+    <div className={styles.instructionsBar}>
+      <label htmlFor="chat-instructions">
+        Instructions for this chat {chat.systemPrompt === undefined && '(currently the default from Settings)'}
+      </label>
+      <textarea
+        id="chat-instructions"
+        className="textarea"
+        rows={3}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        placeholder="e.g. Answer as a senior TypeScript reviewer. Be brief."
+        autoFocus
+      />
+      <div className={styles.instructionsActions}>
+        {chat.systemPrompt !== undefined && (
+          <button type="button" className="btn btn-sm" onClick={() => void save(null)}>
+            Use default
+          </button>
+        )}
+        <button type="button" className="btn btn-sm" onClick={onClose}>
+          Cancel
+        </button>
+        <button type="button" className="btn btn-sm btn-primary" onClick={() => void save(draft)}>
+          Save for this chat
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function ChatView({ chat, settings, keys, remote, onOpenSettings, onToggleSidebar }: Props) {
+  const [showInstructions, setShowInstructions] = useState(false);
+  const hostAccess = useHostAccess(chat.model.provider, settings);
   const toast = useToast();
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
   const composerRef = useRef<ComposerHandle>(null);
-  const model = resolveModel(chat.model);
+  const model = resolveModel(chat.model, remote);
+  const label = PROVIDER_LABELS[chat.model.provider];
+  const setupHint = !isConfigured(chat.model.provider, keys)
+    ? `No ${label} API key yet.`
+    : !hostAccess
+      ? `LiteChat needs your permission to reach ${label}.`
+      : null;
   const busy = chat.messages.some((m) => m.status === 'streaming');
   const last = chat.messages[chat.messages.length - 1];
 
@@ -86,10 +139,20 @@ export function ChatView({ chat, settings, keys, onOpenSettings, onToggleSidebar
             <Icon name="menu" size={18} />
           </button>
         )}
-        <ModelPicker value={chat.model} onChange={setModel} settings={settings} keys={keys} disabled={busy} />
+        <ModelPicker value={chat.model} onChange={setModel} settings={settings} keys={keys} remote={remote} disabled={busy} />
         <h1 className={styles.title} title={chat.title}>
           {chat.messages.length ? chat.title : ''}
         </h1>
+        <button
+          type="button"
+          className={`icon-btn ${chat.systemPrompt !== undefined ? styles.iconActive : ''}`}
+          onClick={() => setShowInstructions((v) => !v)}
+          aria-label="Instructions for this chat"
+          aria-expanded={showInstructions}
+          title={chat.systemPrompt !== undefined ? 'This chat has its own instructions' : 'Set instructions for this chat'}
+        >
+          <Icon name="instructions" size={16} />
+        </button>
         {chat.messages.length > 0 && (
           <button
             type="button"
@@ -102,6 +165,10 @@ export function ChatView({ chat, settings, keys, onOpenSettings, onToggleSidebar
           </button>
         )}
       </header>
+
+      {showInstructions && (
+        <ChatInstructions key={chat.id} chat={chat} fallback={settings.systemPrompt} onClose={() => setShowInstructions(false)} />
+      )}
 
       <div className={styles.scroll} ref={scrollRef} onScroll={onScroll}>
         <div className={styles.thread}>
@@ -141,10 +208,10 @@ export function ChatView({ chat, settings, keys, onOpenSettings, onToggleSidebar
         key={chat.id}
         ref={composerRef}
         model={model}
-        hasKey={!!keys[chat.model.provider]}
+        setupHint={setupHint}
         busy={busy}
         sendOnEnter={settings.sendOnEnter}
-        onSend={(content, images) => run(() => send({ type: 'sendMessage', chatId: chat.id, content, images }))}
+        onSend={(content, images, files) => run(() => send({ type: 'sendMessage', chatId: chat.id, content, images, files }))}
         onStop={() => void run(() => send({ type: 'stop', chatId: chat.id }))}
         onOpenSettings={onOpenSettings}
       />

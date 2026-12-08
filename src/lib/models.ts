@@ -1,14 +1,17 @@
-import type { Effort, ModelInfo, ModelRef, ProviderId, Settings } from './types';
+import type { Effort, ModelInfo, ModelRef, ProviderId, RemoteModel, RemoteModels, Settings } from './types';
 
 const ALL_EFFORTS_FROM_LOW: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+
 const ALL_EFFORTS_FROM_NONE: Effort[] = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
 
+type BuiltinModel = Omit<ModelInfo, 'documents'> & { documents?: boolean };
+
 /**
- * Built-in models, current as of November 2026. Order within a provider is the
+ * Built-in models, current as of December 2026. Order within a provider is the
  * order shown in the picker; the first entry is the provider default.
  * Users can add any other model id in Settings → Models.
  */
-export const BUILTIN_MODELS: readonly ModelInfo[] = [
+const BUILTIN: BuiltinModel[] = [
   // ── Anthropic ────────────────────────────────────────────────────────────
   {
     provider: 'anthropic',
@@ -65,9 +68,9 @@ export const BUILTIN_MODELS: readonly ModelInfo[] = [
   // ── OpenAI ───────────────────────────────────────────────────────────────
   {
     provider: 'openai',
-    model: 'gpt-6.1-sol',
-    name: 'GPT-6.1 Sol',
-    description: 'Balanced flagship-class model.',
+    model: 'gpt-6.2-sol',
+    name: 'GPT-6.2 Sol',
+    description: 'Balance of intelligence and cost.',
     contextWindow: 1_050_000,
     maxOutput: 128_000,
     vision: true,
@@ -76,9 +79,9 @@ export const BUILTIN_MODELS: readonly ModelInfo[] = [
   },
   {
     provider: 'openai',
-    model: 'gpt-6-astra',
-    name: 'GPT-6 Astra',
-    description: 'OpenAI’s flagship reasoning model.',
+    model: 'gpt-6.2-astra',
+    name: 'GPT-6.2 Astra',
+    description: 'OpenAI’s flagship for complex reasoning and coding.',
     contextWindow: 1_050_000,
     maxOutput: 128_000,
     vision: true,
@@ -94,6 +97,7 @@ export const BUILTIN_MODELS: readonly ModelInfo[] = [
     maxOutput: 128_000,
     vision: true,
     efforts: ALL_EFFORTS_FROM_NONE,
+    defaultEffort: 'medium',
     reasoning: true,
   },
   {
@@ -123,14 +127,13 @@ export const BUILTIN_MODELS: readonly ModelInfo[] = [
   },
   {
     provider: 'gemini',
-    model: 'gemini-4-argon',
-    name: 'Gemini 4 Argon',
-    description: 'Frontier reasoning, faster than Carbon.',
+    model: 'gemini-4-neon',
+    name: 'Gemini 4 Neon',
+    description: 'Frontier reasoning with faster responses than Carbon.',
     contextWindow: 1_000_000,
     maxOutput: 65_536,
     vision: true,
-    efforts: ['low', 'medium', 'high'],
-    defaultEffort: 'medium',
+    efforts: ['low', 'medium', 'high', 'xhigh'],
     reasoning: true,
   },
   {
@@ -170,65 +173,120 @@ export const BUILTIN_MODELS: readonly ModelInfo[] = [
   },
 ];
 
+export const BUILTIN_MODELS: readonly ModelInfo[] = BUILTIN.map((m) => ({ ...m, documents: m.documents ?? true }));
+
+/**
+ * Retired or renamed model ids and their replacements. Stored chats are
+ * rewritten on startup, and requests always use the replacement.
+ */
+export const MODEL_ALIASES: Partial<Record<ProviderId, Record<string, string>>> = {
+  openai: {
+    'gpt-6-astra': 'gpt-6.2-astra',
+    'gpt-6.1-sol': 'gpt-6.2-sol',
+  },
+  gemini: {
+    // Shut down 2026-12-15; Google routes it to Carbon.
+    'gemini-4-argon': 'gemini-4-carbon',
+  },
+};
+
+export function canonicalRef(ref: ModelRef): ModelRef {
+  const next = MODEL_ALIASES[ref.provider]?.[ref.model];
+  return next ? { provider: ref.provider, model: next } : ref;
+}
 export const PROVIDER_LABELS: Record<ProviderId, string> = {
   anthropic: 'Anthropic',
   openai: 'OpenAI',
   gemini: 'Google Gemini',
+  openrouter: 'OpenRouter',
+  ollama: 'Ollama (local)',
 };
 
-export const PROVIDER_KEY_URLS: Record<ProviderId, string> = {
+export const PROVIDER_KEY_URLS: Partial<Record<ProviderId, string>> = {
   anthropic: 'https://platform.claude.com/settings/keys',
   openai: 'https://platform.openai.com/api-keys',
   gemini: 'https://aistudio.google.com/apikey',
+  openrouter: 'https://openrouter.ai/settings/keys',
 };
 
 export const PROVIDER_KEY_HINTS: Record<ProviderId, string> = {
   anthropic: 'sk-ant-…',
   openai: 'sk-…',
   gemini: 'AIza…',
+  openrouter: 'sk-or-…',
+  ollama: '',
 };
+
+/** Providers that only offer the models their endpoint lists (no built-in registry). */
+export const LIST_ONLY_PROVIDERS: readonly ProviderId[] = ['openrouter', 'ollama'];
+
+/** Providers that need no API key. */
+export const KEYLESS_PROVIDERS: readonly ProviderId[] = ['ollama'];
+
+export const DEFAULT_OLLAMA_URL = 'http://localhost:11434';
 
 export function sameModel(a: ModelRef | null | undefined, b: ModelRef | null | undefined): boolean {
   return !!a && !!b && a.provider === b.provider && a.model === b.model;
 }
 
-export function defaultModelFor(provider: ProviderId): ModelInfo {
-  const model = BUILTIN_MODELS.find((m) => m.provider === provider);
-  if (!model) throw new Error(`No built-in model for provider ${provider}`);
-  return model;
-}
-
 export function findBuiltinModel(ref: ModelRef): ModelInfo | undefined {
-  return BUILTIN_MODELS.find((m) => sameModel(m, ref));
+  const c = canonicalRef(ref);
+  return BUILTIN_MODELS.find((m) => sameModel(m, c));
 }
 
-/** Info for a user-supplied model id: conservative capabilities. */
-export function customModelInfo(ref: ModelRef): ModelInfo {
+/** Info for a model outside the registry: conservative capabilities, no extra parameters. */
+export function customModelInfo(ref: ModelRef, remote?: RemoteModel): ModelInfo {
   return {
     ...ref,
-    name: ref.model,
-    description: 'Custom model',
-    contextWindow: 0,
+    name: remote?.name || ref.model,
+    description: remote ? ref.model : 'Custom model',
+    contextWindow: remote?.contextWindow ?? 0,
     maxOutput: 0,
-    vision: true,
+    vision: remote?.vision ?? true,
+    documents: ref.provider !== 'ollama',
     efforts: [],
     reasoning: false,
     custom: true,
+    remote: !!remote,
   };
 }
 
-export function resolveModel(ref: ModelRef): ModelInfo {
-  return findBuiltinModel(ref) ?? customModelInfo(ref);
+export function resolveModel(ref: ModelRef, remote?: RemoteModels): ModelInfo {
+  const builtin = findBuiltinModel(ref);
+  if (builtin) return builtin;
+  const listed = remote?.[ref.provider]?.models.find((m) => m.id === ref.model);
+  return customModelInfo(ref, listed);
 }
 
-/** Built-in models plus the user's custom ids, grouped per provider. */
-export function listModels(settings: Settings): ModelInfo[] {
-  const custom = (Object.keys(settings.providers) as ProviderId[]).flatMap((provider) =>
-    settings.providers[provider].customModels
-      .filter((id) => !findBuiltinModel({ provider, model: id }))
-      .map((model) => customModelInfo({ provider, model })),
-  );
-  return [...BUILTIN_MODELS, ...custom];
+/** The model a provider starts with: first built-in, else first listed by the provider. */
+export function defaultModelFor(provider: ProviderId, remote?: RemoteModels): ModelInfo | undefined {
+  const builtin = BUILTIN_MODELS.find((m) => m.provider === provider);
+  if (builtin) return builtin;
+  const first = remote?.[provider]?.models[0];
+  return first ? customModelInfo({ provider, model: first.id }, first) : undefined;
+}
+
+/** Built-in models, then the user's custom ids, then models the providers listed. */
+export function listModels(settings: Settings, remote: RemoteModels = {}): ModelInfo[] {
+  const seen = new Set(BUILTIN_MODELS.map((m) => `${m.provider}:${m.model}`));
+  const out: ModelInfo[] = [...BUILTIN_MODELS];
+  const add = (info: ModelInfo) => {
+    const key = `${info.provider}:${info.model}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(info);
+  };
+  for (const provider of Object.keys(settings.providers) as ProviderId[]) {
+    for (const model of settings.providers[provider].customModels) {
+      if (!findBuiltinModel({ provider, model })) add({ ...customModelInfo({ provider, model }), remote: false });
+    }
+  }
+  for (const provider of Object.keys(remote) as ProviderId[]) {
+    for (const m of remote[provider]?.models ?? []) {
+      if (!findBuiltinModel({ provider, model: m.id })) add(customModelInfo({ provider, model: m.id }, m));
+    }
+  }
+  return out;
 }
 
 const EFFORT_ORDER: Effort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];

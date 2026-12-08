@@ -8,21 +8,20 @@ import {
   type KeyboardEvent,
   type Ref,
 } from 'react';
-import type { ModelInfo } from '../../lib/types';
+import type { FileAttachment, ModelInfo } from '../../lib/types';
 import { estimateTokens } from '../../lib/format';
-import { PROVIDER_LABELS, formatTokens } from '../../lib/models';
-import { saveImages } from '../../lib/storage';
+import { formatTokens } from '../../lib/models';
+import { saveFiles, saveImages } from '../../lib/storage';
 import { newId } from '../../lib/id';
-import { ACCEPT_ATTRIBUTE, MAX_IMAGES, prepareImage } from '../files';
+import { ACCEPT_ATTRIBUTE, MAX_ATTACHMENTS, attachmentKind, formatBytes, prepareFile, prepareImage } from '../files';
 import { primeImageCache } from '../hooks/useStorage';
 import { Icon } from './Icon';
 import { useToast } from './Toast';
 import styles from './Chat.module.css';
 
-interface Pending {
-  id: string;
-  dataUrl: string;
-}
+type Pending =
+  | { kind: 'image'; id: string; dataUrl: string }
+  | { kind: 'file'; id: string; dataUrl: string; name: string; mediaType: string; size: number };
 
 export interface ComposerHandle {
   setDraft: (text: string) => void;
@@ -31,19 +30,20 @@ export interface ComposerHandle {
 interface Props {
   ref?: Ref<ComposerHandle>;
   model: ModelInfo;
-  hasKey: boolean;
+  /** Null when the provider is ready; otherwise what to tell the user. */
+  setupHint: string | null;
   busy: boolean;
   sendOnEnter: boolean;
-  onSend: (content: string, images: string[]) => Promise<boolean>;
+  onSend: (content: string, images: string[], files: FileAttachment[]) => Promise<boolean>;
   onStop: () => void;
   onOpenSettings: () => void;
 }
 
 const MAX_HEIGHT = 220;
 
-export function Composer({ ref, model, hasKey, busy, sendOnEnter, onSend, onStop, onOpenSettings }: Props) {
+export function Composer({ ref, model, setupHint, busy, sendOnEnter, onSend, onStop, onOpenSettings }: Props) {
   const [text, setText] = useState('');
-  const [images, setImages] = useState<Pending[]>([]);
+  const [pending, setPending] = useState<Pending[]>([]);
   const [dragging, setDragging] = useState(false);
   const [sending, setSending] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -73,37 +73,59 @@ export function Composer({ ref, model, hasKey, busy, sendOnEnter, onSend, onStop
   }, [text]);
 
   const addFiles = async (files: Iterable<File>) => {
-    const list = Array.from(files).filter((f) => f.type.startsWith('image/'));
+    const list = Array.from(files);
     if (!list.length) return;
-    if (!model.vision) {
-      toast(`${model.name} does not accept images.`, 'error');
-      return;
-    }
-    const room = MAX_IMAGES - images.length;
-    if (list.length > room) toast(`Up to ${MAX_IMAGES} images per message.`, 'error');
-    for (const file of list.slice(0, Math.max(0, room))) {
+    let room = MAX_ATTACHMENTS - pending.length;
+    for (const file of list) {
+      const kind = attachmentKind(file);
+      if (!kind) {
+        toast(`“${file.name}” is not a supported file type (images, PDFs, text and code files).`, 'error');
+        continue;
+      }
+      if (kind === 'image' && !model.vision) {
+        toast(`${model.name} does not accept images.`, 'error');
+        continue;
+      }
+      if (kind === 'pdf' && !model.documents) {
+        toast(`${model.name} does not accept PDFs.`, 'error');
+        continue;
+      }
+      if (room <= 0) {
+        toast(`Up to ${MAX_ATTACHMENTS} attachments per message.`, 'error');
+        break;
+      }
+      room--;
       try {
-        const dataUrl = await prepareImage(file);
-        setImages((prev) => (prev.length >= MAX_IMAGES ? prev : [...prev, { id: newId(), dataUrl }]));
+        const item: Pending =
+          kind === 'image'
+            ? { kind: 'image', id: newId(), dataUrl: await prepareImage(file) }
+            : { kind: 'file', id: newId(), ...(await prepareFile(file, kind)) };
+        setPending((prev) => (prev.length >= MAX_ATTACHMENTS ? prev : [...prev, item]));
       } catch (err) {
-        toast(err instanceof Error ? err.message : 'Could not add the image.', 'error');
+        toast(err instanceof Error ? err.message : 'Could not add the file.', 'error');
       }
     }
   };
 
-  const canSend = !busy && !sending && (text.trim() !== '' || images.length > 0);
+  const canSend = !busy && !sending && (text.trim() !== '' || pending.length > 0);
 
   const submit = async () => {
     if (!canSend) return;
     setSending(true);
     try {
-      const imageMap = Object.fromEntries(images.map((i) => [i.id, i.dataUrl]));
-      await saveImages(imageMap);
+      const images = pending.filter((p) => p.kind === 'image');
+      const files = pending.filter((p) => p.kind === 'file');
+      await saveImages(Object.fromEntries(images.map((i) => [i.id, i.dataUrl])));
+      await saveFiles(Object.fromEntries(files.map((f) => [f.id, f.dataUrl])));
       images.forEach((i) => primeImageCache(i.id, i.dataUrl));
-      const ok = await onSend(text, images.map((i) => i.id));
+      const ok = await onSend(
+        text,
+        images.map((i) => i.id),
+        files.map(({ id, name, mediaType, size }) => ({ id, name, mediaType, size })),
+      );
       if (ok) {
         setText('');
-        setImages([]);
+        setPending([]);
       }
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not send the message.', 'error');
@@ -124,7 +146,7 @@ export function Composer({ ref, model, hasKey, busy, sendOnEnter, onSend, onStop
 
   const onPaste = (e: ClipboardEvent) => {
     const files = Array.from(e.clipboardData.files);
-    if (files.some((f) => f.type.startsWith('image/'))) {
+    if (files.length) {
       e.preventDefault();
       void addFiles(files);
     }
@@ -140,12 +162,12 @@ export function Composer({ ref, model, hasKey, busy, sendOnEnter, onSend, onStop
 
   return (
     <div className={styles.composerWrap}>
-      {!hasKey && (
+      {setupHint && (
         <div className={styles.keyWarning}>
           <Icon name="key" size={14} />
-          <span>No {PROVIDER_LABELS[model.provider]} API key yet.</span>
+          <span>{setupHint}</span>
           <button type="button" className="btn btn-sm" onClick={onOpenSettings}>
-            Add key
+            Open settings
           </button>
         </div>
       )}
@@ -163,21 +185,41 @@ export function Composer({ ref, model, hasKey, busy, sendOnEnter, onSend, onStop
         }}
         onDrop={onDrop}
       >
-        {images.length > 0 && (
+        {pending.length > 0 && (
           <div className={styles.pendingImages}>
-            {images.map((img) => (
-              <div key={img.id} className={styles.pendingImage}>
-                <img src={img.dataUrl} alt="Image to send" />
-                <button
-                  type="button"
-                  className={styles.removeImage}
-                  onClick={() => setImages((prev) => prev.filter((p) => p.id !== img.id))}
-                  aria-label="Remove image"
-                >
-                  <Icon name="close" size={12} />
-                </button>
-              </div>
-            ))}
+            {pending.map((p) =>
+              p.kind === 'image' ? (
+                <div key={p.id} className={styles.pendingImage}>
+                  <img src={p.dataUrl} alt="Image to send" />
+                  <button
+                    type="button"
+                    className={styles.removeImage}
+                    onClick={() => setPending((prev) => prev.filter((x) => x.id !== p.id))}
+                    aria-label="Remove image"
+                  >
+                    <Icon name="close" size={12} />
+                  </button>
+                </div>
+              ) : (
+                <div key={p.id} className={styles.pendingFile} title={p.name}>
+                  <Icon name="file" size={16} />
+                  <span className={styles.fileText}>
+                    <span className={styles.fileName}>{p.name}</span>
+                    <span className={styles.fileMeta}>
+                      {p.mediaType === 'application/pdf' ? 'PDF' : 'Text'} · {formatBytes(p.size)}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => setPending((prev) => prev.filter((x) => x.id !== p.id))}
+                    aria-label={`Remove ${p.name}`}
+                  >
+                    <Icon name="close" size={12} />
+                  </button>
+                </div>
+              ),
+            )}
           </div>
         )}
         <textarea
@@ -196,9 +238,9 @@ export function Composer({ ref, model, hasKey, busy, sendOnEnter, onSend, onStop
             type="button"
             className="icon-btn"
             onClick={() => fileRef.current?.click()}
-            disabled={!model.vision || images.length >= MAX_IMAGES}
-            aria-label="Attach images"
-            title={model.vision ? 'Attach images (or paste / drop them)' : `${model.name} does not accept images`}
+            disabled={pending.length >= MAX_ATTACHMENTS}
+            aria-label="Attach files"
+            title="Attach images, PDFs or text files (or paste / drop them)"
           >
             <Icon name="paperclip" size={16} />
           </button>
@@ -248,3 +290,4 @@ export function Composer({ ref, model, hasKey, busy, sendOnEnter, onSend, onStop
     </div>
   );
 }
+

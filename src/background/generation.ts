@@ -1,10 +1,17 @@
 import type { Chat, ChatMessage } from '../lib/types';
-import { resolveEffort, resolveModel } from '../lib/models';
-import { getApiKeys, getChat, getImages, getSettings, putChat } from '../lib/storage';
+import { KEYLESS_PROVIDERS, PROVIDER_LABELS, canonicalRef, resolveEffort, resolveModel } from '../lib/models';
+import { getApiKeys, getChat, getFiles, getImages, getRemoteModels, getSettings, putChat } from '../lib/storage';
+import { hasHostAccess } from '../lib/permissions';
 import { nowIso } from '../lib/id';
-import { PROVIDER_LABELS } from '../lib/models';
 import { friendlyError, isAbortError, providers } from './providers';
-import { parseDataUrl, type HistoryMessage, type HistoryImage } from './providers/types';
+import {
+  decodeTextDataUrl,
+  inlineTextFile,
+  parseDataUrl,
+  type HistoryDocument,
+  type HistoryImage,
+  type HistoryMessage,
+} from './providers/types';
 import { enqueue } from './queue';
 
 /** Streaming writes are batched to about ten per second. */
@@ -27,18 +34,33 @@ function historyMessages(messages: ChatMessage[]): ChatMessage[] {
   });
 }
 
-async function buildHistory(messages: ChatMessage[]): Promise<HistoryMessage[]> {
+export async function buildHistory(messages: ChatMessage[]): Promise<HistoryMessage[]> {
   const included = historyMessages(messages);
-  const ids = included.flatMap((m) => (m.role === 'user' ? (m.images ?? []) : []));
-  const data = await getImages(ids);
-  return included.map((m) => ({
-    role: m.role,
-    text: m.content,
-    images:
-      m.role === 'user'
-        ? (m.images ?? []).map((id) => (data[id] ? parseDataUrl(data[id]) : null)).filter((i): i is HistoryImage => !!i)
-        : [],
-  }));
+  const users = included.filter((m) => m.role === 'user');
+  const images = await getImages(users.flatMap((m) => m.images ?? []));
+  const files = await getFiles(users.flatMap((m) => (m.files ?? []).map((f) => f.id)));
+
+  return included.map((m): HistoryMessage => {
+    if (m.role === 'assistant') return { role: 'assistant', text: m.content, images: [], documents: [] };
+    const documents: HistoryDocument[] = [];
+    const inlined: string[] = [];
+    for (const f of m.files ?? []) {
+      const dataUrl = files[f.id];
+      if (!dataUrl) continue;
+      if (f.mediaType === 'application/pdf') {
+        const parsed = parseDataUrl(dataUrl);
+        if (parsed) documents.push({ ...parsed, mediaType: 'application/pdf', name: f.name });
+      } else {
+        inlined.push(inlineTextFile(f.name, decodeTextDataUrl(dataUrl)));
+      }
+    }
+    return {
+      role: 'user',
+      text: [...inlined, m.content].filter((t) => t.trim()).join('\n\n'),
+      images: (m.images ?? []).map((id) => (images[id] ? parseDataUrl(images[id]) : null)).filter((i): i is HistoryImage => !!i),
+      documents,
+    };
+  });
 }
 
 /** Apply a change to one message of a stored chat, inside the write queue. */
@@ -64,8 +86,8 @@ export async function runGeneration(chat: Chat, assistantId: string): Promise<vo
 
   const assistantIndex = chat.messages.findIndex((m) => m.id === assistantId);
   const prior = chat.messages.slice(0, assistantIndex);
-  const model = resolveModel(chat.model);
-  const provider = chat.model.provider;
+  const ref = canonicalRef(chat.model);
+  const provider = ref.provider;
 
   let content = '';
   let reasoning = '';
@@ -97,10 +119,14 @@ export async function runGeneration(chat: Chat, assistantId: string): Promise<vo
   };
 
   try {
-    const [settings, keys] = await Promise.all([getSettings(), getApiKeys()]);
+    const [settings, keys, remote] = await Promise.all([getSettings(), getApiKeys(), getRemoteModels()]);
+    const model = resolveModel(ref, remote);
     const apiKey = keys[provider];
-    if (!apiKey) {
+    if (!apiKey && !KEYLESS_PROVIDERS.includes(provider)) {
       throw new Error(`Add your ${PROVIDER_LABELS[provider]} API key in Settings to use ${model.name}.`);
+    }
+    if (!(await hasHostAccess(provider, settings))) {
+      throw new Error(`LiteChat needs permission to reach ${PROVIDER_LABELS[provider]}. Grant it in Settings → API keys.`);
     }
     const providerSettings = settings.providers[provider];
     const history = await buildHistory(prior);
@@ -109,8 +135,9 @@ export async function runGeneration(chat: Chat, assistantId: string): Promise<vo
     const events = providers[provider].stream(
       {
         apiKey,
+        baseUrl: provider === 'ollama' ? settings.ollamaUrl : undefined,
         model,
-        systemPrompt: settings.systemPrompt,
+        systemPrompt: chat.systemPrompt ?? settings.systemPrompt,
         messages: history,
         effort: resolveEffort(model, providerSettings.effort),
         maxOutputTokens: providerSettings.maxOutputTokens ?? undefined,

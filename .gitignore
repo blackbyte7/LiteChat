@@ -30,3 +30,7 @@ litechat-*.zip
 
 # Internal notes and audits (not published)
 docs/
+
+# Playwright
+test-results/
+playwright-report/

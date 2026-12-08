@@ -4,20 +4,27 @@ import type { ProviderRequest, HistoryMessage } from './types';
 import { normalizeTurns, parseDataUrl } from './types';
 import { buildAnthropicParams, toAnthropicMessages } from './anthropic';
 import { buildOpenAIParams, toOpenAIInput } from './openai';
-import { buildGeminiParams, toGeminiContents } from './gemini';
+import { buildGeminiParams, isGeminiChatModel, toGeminiContents } from './gemini';
+import { buildCompatParams } from './compat';
+import { isOpenAIChatModel } from './openai';
+import { decodeTextDataUrl, inlineTextFile } from './types';
 
 const PNG = 'data:image/png;base64,iVBORw0KGgo=';
 const img = parseDataUrl(PNG)!;
 
 const history: HistoryMessage[] = [
-  { role: 'assistant', text: 'stray leading reply', images: [] },
-  { role: 'user', text: 'What is in this picture?', images: [img] },
-  { role: 'assistant', text: 'A cat.', images: [] },
-  { role: 'user', text: 'Are you sure?', images: [] },
-  { role: 'user', text: 'Look again.', images: [] },
+  { role: 'assistant', text: 'stray leading reply', images: [], documents: [] },
+  { role: 'user', text: 'What is in this picture?', images: [img], documents: [] },
+  { role: 'assistant', text: 'A cat.', images: [], documents: [] },
+  { role: 'user', text: 'Are you sure?', images: [], documents: [] },
+  { role: 'user', text: 'Look again.', images: [], documents: [] },
 ];
 
-function request(provider: 'anthropic' | 'openai' | 'gemini', model: string, extra: Partial<ProviderRequest> = {}): ProviderRequest {
+const PDF = 'data:application/pdf;base64,JVBERi0xLjQ=';
+const pdfDoc = { ...parseDataUrl(PDF)!, name: 'report.pdf' };
+const withPdf: HistoryMessage[] = [{ role: 'user', text: 'Summarize this.', images: [img], documents: [pdfDoc] }];
+
+function request(provider: 'anthropic' | 'openai' | 'gemini' | 'openrouter' | 'ollama', model: string, extra: Partial<ProviderRequest> = {}): ProviderRequest {
   return {
     apiKey: 'test',
     model: resolveModel({ provider, model }),
@@ -36,7 +43,7 @@ describe('normalizeTurns', () => {
   });
 
   it('skips empty messages', () => {
-    expect(normalizeTurns([{ role: 'user', text: '  ', images: [] }])).toEqual([]);
+    expect(normalizeTurns([{ role: 'user', text: '  ', images: [], documents: [] }])).toEqual([]);
   });
 });
 
@@ -76,16 +83,16 @@ describe('anthropic', () => {
   });
 
   it('omits empty text blocks', () => {
-    const msgs = toAnthropicMessages([{ role: 'user', text: '', images: [img] }]);
+    const msgs = toAnthropicMessages([{ role: 'user', text: '', images: [img], documents: [] }]);
     expect(msgs[0]!.content).toHaveLength(1);
   });
 });
 
 describe('openai', () => {
   it('uses the Responses API shape with store disabled', () => {
-    const params = buildOpenAIParams(request('openai', 'gpt-6.1-sol', { effort: 'medium', maxOutputTokens: 4000 }));
+    const params = buildOpenAIParams(request('openai', 'gpt-6.2-sol', { effort: 'medium', maxOutputTokens: 4000 }));
     expect(params).toMatchObject({
-      model: 'gpt-6.1-sol',
+      model: 'gpt-6.2-sol',
       stream: true,
       store: false,
       instructions: 'Be brief.',
@@ -123,5 +130,60 @@ describe('gemini', () => {
     const params = buildGeminiParams(request('gemini', 'gemini-4-hydrogen', { effort: 'xhigh' }));
     expect(params.config?.systemInstruction).toBe('Be brief.');
     expect(params.config?.thinkingConfig).toEqual({ includeThoughts: true, thinkingLevel: 'XHIGH' });
+  });
+});
+
+describe('attachments', () => {
+  it('sends PDFs as native document parts to each provider', () => {
+    const claude = buildAnthropicParams(request('anthropic', 'claude-opus-5-5', { messages: withPdf }));
+    const blocks = claude.messages[0]!.content as { type: string; title?: string }[];
+    expect(blocks.map((b) => b.type)).toEqual(['document', 'image', 'text']);
+    expect(blocks[0]!.title).toBe('report.pdf');
+
+    const openai = toOpenAIInput(withPdf)[0] as { content: { type: string; filename?: string }[] };
+    expect(openai.content[0]).toMatchObject({ type: 'input_file', filename: 'report.pdf', file_data: PDF });
+
+    const gemini = toGeminiContents(withPdf)[0]!;
+    expect(gemini.parts![0]).toEqual({ inlineData: { mimeType: 'application/pdf', data: 'JVBERi0xLjQ=' } });
+  });
+
+  it('decodes UTF-8 text files and wraps them for inlining', () => {
+    const url = 'data:text/plain;charset=utf-8;base64,' + btoa(String.fromCharCode(...new TextEncoder().encode('héllo')));
+    expect(decodeTextDataUrl(url)).toBe('héllo');
+    expect(inlineTextFile('a "b".md', 'x')).toBe('<attachment name="a \'b\'.md">\nx\n</attachment>');
+  });
+});
+
+describe('prompt caching', () => {
+  it('turns on automatic caching for Claude', () => {
+    expect(buildAnthropicParams(request('anthropic', 'claude-sonnet-5-5')).cache_control).toEqual({ type: 'ephemeral' });
+  });
+});
+
+describe('openrouter / ollama', () => {
+  it('builds Chat Completions requests with usage reporting', () => {
+    const params = buildCompatParams(request('openrouter', 'some/model', { maxOutputTokens: 1000, messages: withPdf }), true);
+    expect(params).toMatchObject({ model: 'some/model', stream: true, stream_options: { include_usage: true }, max_tokens: 1000 });
+    expect(params.messages[0]).toEqual({ role: 'system', content: 'Be brief.' });
+    const user = params.messages[1] as { content: { type: string }[] };
+    expect(user.content.map((p) => p.type)).toEqual(['file', 'text', 'image_url']);
+  });
+
+  it('leaves PDFs out (with a note) for models that cannot read them', () => {
+    const params = buildCompatParams(request('ollama', 'llama4', { messages: withPdf }), false);
+    const user = params.messages[1] as { content: { type: string; text?: string }[] };
+    expect(user.content.map((p) => p.type)).toEqual(['text', 'image_url']);
+    expect(user.content[0]!.text).toContain('report.pdf');
+  });
+});
+
+describe('model list filters', () => {
+  it('keeps chat models only', () => {
+    expect(isOpenAIChatModel('gpt-6.2-sol')).toBe(true);
+    expect(isOpenAIChatModel('text-embedding-3-large')).toBe(false);
+    expect(isOpenAIChatModel('gpt-realtime-2.1')).toBe(false);
+    expect(isGeminiChatModel('gemini-4-hydrogen', ['generateContent'])).toBe(true);
+    expect(isGeminiChatModel('gemini-4-live', ['generateContent'])).toBe(false);
+    expect(isGeminiChatModel('gemini-embedding-2', ['embedContent'])).toBe(false);
   });
 });

@@ -25,6 +25,9 @@ const PATHS = {
   key: 'M15 7a4 4 0 1 1-3.9 5H9v2H7v2H4v-3l5.1-5.1A4 4 0 0 1 15 7Zm1 0h.01',
   sparkle: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z',
   image: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9.5h.01',
+  file: 'M14 3H6v18h12V7l-4-4Zm0 0v4h4M9 13h6M9 17h6',
+  instructions: 'M4 6h10M4 12h16M4 18h7M17 3v6M14 6h6',
+  upload: 'M12 20V9M7 14l5-5 5 5M5 4h14',
 } as const;
 
 export type IconName = keyof typeof PATHS;
