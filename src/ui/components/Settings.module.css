@@ -16,6 +16,33 @@
   font-weight: 650;
 }
 
+.tabs {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  overflow-x: auto;
+}
+.tabs button {
+  height: 38px;
+  padding: 0 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  font-weight: 500;
+}
+.tabs button:hover {
+  color: var(--text);
+}
+.tabs button[aria-current] {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
 .section {
   padding: 20px 0;
   border-bottom: 1px solid var(--border);
@@ -112,19 +139,74 @@
   right: 3px;
 }
 
+.badgeWarn {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
 .providerCard {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
 }
+.providerCard[data-open] {
+  border-color: var(--border-strong);
+}
 .providerCard h3 {
   margin: 0;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
+}
+.providerHead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 14px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+.providerHead:hover {
+  background: var(--surface-hover);
+}
+.providerHead > svg {
+  color: var(--text-3);
+}
+.providerName {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.providerName small {
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 400;
+}
+.providerBody {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 6px 14px 16px;
+}
+
+.shortcuts {
+  margin: 0;
+}
+.shortcuts div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 0;
+}
+.shortcuts div + div {
+  border-top: 1px solid var(--border);
+}
+.shortcuts dd {
+  margin: 0;
 }
 
 .toggle {

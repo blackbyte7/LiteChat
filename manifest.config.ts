@@ -8,14 +8,27 @@ const icons = {
   128: 'icons/icon-128.png',
 };
 
-export default defineManifest({
+// Model output is untrusted, so pages and the worker may only talk to the providers.
+const csp = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "object-src 'none'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "connect-src 'self' data: https://api.anthropic.com https://api.openai.com https://generativelanguage.googleapis.com https://openrouter.ai http://localhost:* http://127.0.0.1:*",
+  "base-uri 'none'",
+  "form-action 'none'",
+].join('; ');
+
+export default defineManifest(({ command }) => ({
   manifest_version: 3,
   name: 'LiteChat — Universal AI Chat',
   short_name: 'LiteChat',
   version: pkg.version,
   description: 'A lightweight chat UI for Claude, GPT, Gemini, OpenRouter and local Ollama models, using your own API keys.',
-  // chrome.sidePanel.open() from a user gesture needs Chrome 116.
-  minimum_chrome_version: '116',
+  homepage_url: 'https://github.com/blackbyte7/LiteChat',
+  // storage.getKeys() needs Chrome 130; light-dark() and field-sizing are older.
+  minimum_chrome_version: '130',
   icons,
   action: {
     default_popup: 'popup.html',
@@ -48,7 +61,6 @@ export default defineManifest({
       description: 'Open LiteChat',
     },
   },
-  content_security_policy: {
-    extension_pages: "script-src 'self'; object-src 'self'",
-  },
-});
+  // The dev server needs its own script and WebSocket sources, so it keeps Chrome's default policy.
+  ...(command === 'build' && { content_security_policy: { extension_pages: csp } }),
+}));

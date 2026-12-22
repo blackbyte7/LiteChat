@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
+import type { ProviderId } from '../lib/types';
 import { send } from '../lib/protocol';
 import { pickNewChatModel } from '../lib/settings';
 import { useApiKeys, useChat, useChatIndex, useRemoteModels, useSettings } from './hooks/useStorage';
 import { applyTheme } from './theme';
 import { ChatView } from './components/ChatView';
 import { SettingsPanel } from './components/SettingsPanel';
-import { Sidebar, type View } from './components/Sidebar';
+import { SEARCH_ID, Sidebar, type View } from './components/Sidebar';
 import { useToast } from './components/Toast';
 import styles from './App.module.css';
 
@@ -35,10 +37,11 @@ export function App({ view }: { view: View }) {
   const toast = useToast();
   const { value: index, loaded: indexLoaded } = useChatIndex();
   const { value: settings, loaded: settingsLoaded } = useSettings();
-  const { value: keys } = useApiKeys();
+  const { value: keys, loaded: keysLoaded } = useApiKeys();
   const { value: remote } = useRemoteModels();
   const [selectedId, setSelectedId] = useState<string | null>(readActive);
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsProvider, setSettingsProvider] = useState<ProviderId>();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const narrow = useMediaQuery(NARROW_QUERY);
   const creating = useRef(false);
@@ -96,12 +99,33 @@ export function App({ view }: { view: View }) {
       });
   }, [empty, select, toast]);
 
-  const openSettings = () => {
+  const openSettings = (provider?: ProviderId) => {
+    setSettingsProvider(provider);
     setShowSettings(true);
     setSidebarOpen(false);
   };
 
-  const ready = indexLoaded && settingsLoaded;
+  const onShortcut = useEffectEvent((e: KeyboardEvent) => {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === 'KeyK') {
+      e.preventDefault();
+      // Render the drawer right away: the next key may already belong to the search box.
+      flushSync(() => setSidebarOpen(narrow));
+      document.getElementById(SEARCH_ID)?.focus();
+    } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyN') {
+      e.preventDefault();
+      void newChat();
+    } else if (e.key === 'Escape' && narrow && sidebarOpen) {
+      e.preventDefault();
+      setSidebarOpen(false);
+    }
+  });
+  useEffect(() => {
+    const listener = (e: KeyboardEvent) => onShortcut(e);
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, []);
+
+  const ready = indexLoaded && settingsLoaded && keysLoaded;
   const sidebarVisible = !narrow || sidebarOpen;
 
   return (
@@ -117,7 +141,7 @@ export function App({ view }: { view: View }) {
               settingsOpen={showSettings}
               onSelect={select}
               onNewChat={() => void newChat()}
-              onOpenSettings={openSettings}
+              onOpenSettings={() => openSettings()}
             />
           </div>
         </>
@@ -126,7 +150,14 @@ export function App({ view }: { view: View }) {
       <main className={styles.main}>
         {showSettings ? (
           <div className={styles.settingsScroll}>
-            <SettingsPanel settings={settings} keys={keys} remote={remote} onClose={() => setShowSettings(false)} />
+            <SettingsPanel
+              key={settingsProvider}
+              settings={settings}
+              keys={keys}
+              remote={remote}
+              initialProvider={settingsProvider}
+              onClose={() => setShowSettings(false)}
+            />
           </div>
         ) : ready && chat ? (
           <ChatView

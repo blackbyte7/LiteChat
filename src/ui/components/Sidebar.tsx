@@ -3,9 +3,14 @@ import type { ChatSummary } from '../../lib/types';
 import { groupLabel } from '../../lib/format';
 import { resolveModel } from '../../lib/models';
 import { send } from '../../lib/protocol';
+import { saveDraft } from '../drafts';
+import { useMessageSearch } from '../hooks/useMessageSearch';
 import { Icon } from './Icon';
 import { useToast } from './Toast';
 import styles from './Sidebar.module.css';
+
+/** Id of the search box, focused by the Ctrl/⌘+K shortcut. */
+export const SEARCH_ID = 'chat-search';
 
 export type View = 'popup' | 'panel' | 'tab';
 
@@ -19,7 +24,7 @@ interface Props {
   onOpenSettings: () => void;
 }
 
-function ChatRow({ chat, active, onSelect }: { chat: ChatSummary; active: boolean; onSelect: () => void }) {
+function ChatRow({ chat, snippet, active, onSelect }: { chat: ChatSummary; snippet?: string; active: boolean; onSelect: () => void }) {
   const toast = useToast();
   const [renaming, setRenaming] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -46,7 +51,12 @@ function ChatRow({ chat, active, onSelect }: { chat: ChatSummary; active: boolea
   };
 
   const remove = async () => {
-    await send({ type: 'deleteChat', chatId: chat.id }).catch((e: Error) => toast(e.message, 'error'));
+    try {
+      await send({ type: 'deleteChat', chatId: chat.id });
+      saveDraft(chat.id, '');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), 'error');
+    }
   };
 
   if (renaming) {
@@ -61,6 +71,7 @@ function ChatRow({ chat, active, onSelect }: { chat: ChatSummary; active: boolea
           onKeyDown={(e) => {
             if (e.key === 'Enter') void commitRename();
             if (e.key === 'Escape') {
+              e.preventDefault();
               setTitle(chat.title);
               setRenaming(false);
             }
@@ -77,12 +88,16 @@ function ChatRow({ chat, active, onSelect }: { chat: ChatSummary; active: boolea
       <button
         type="button"
         className={styles.item}
+        data-snippet={snippet ? true : undefined}
         onClick={onSelect}
         onDoubleClick={() => setRenaming(true)}
         aria-current={active ? 'page' : undefined}
         title={`${chat.title}\n${resolveModel(chat.model).name}`}
       >
-        <span className={styles.itemTitle}>{chat.title}</span>
+        <span className={styles.itemText}>
+          <span className={styles.itemTitle}>{chat.title}</span>
+          {snippet && <span className={styles.itemSnippet}>{snippet}</span>}
+        </span>
         {chat.streaming && <span className={styles.live} aria-label="Generating" />}
       </button>
       <span className={styles.rowActions}>
@@ -107,6 +122,8 @@ function ChatRow({ chat, active, onSelect }: { chat: ChatSummary; active: boolea
 
 export function Sidebar({ view, chats, activeId, settingsOpen, onSelect, onNewChat, onOpenSettings }: Props) {
   const [query, setQuery] = useState('');
+  const q = query.trim().toLowerCase();
+  const hits = useMessageSearch(chats, q);
   const windowId = useRef<number | undefined>(undefined);
 
   useEffect(() => {
@@ -116,8 +133,7 @@ export function Sidebar({ view, chats, activeId, settingsOpen, onSelect, onNewCh
   }, [view]);
 
   const groups = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const visible = chats.filter((c) => c.messageCount > 0 && (!q || c.title.toLowerCase().includes(q)));
+    const visible = chats.filter((c) => c.messageCount > 0 && (!q || c.title.toLowerCase().includes(q) || hits.has(c.id)));
     const out: { label: string; chats: ChatSummary[] }[] = [];
     for (const chat of visible) {
       const label = groupLabel(chat.updatedAt);
@@ -126,7 +142,7 @@ export function Sidebar({ view, chats, activeId, settingsOpen, onSelect, onNewCh
       else out.push({ label, chats: [chat] });
     }
     return out;
-  }, [chats, query]);
+  }, [chats, q, hits]);
 
   const openSidePanel = () => {
     if (windowId.current === undefined) {
@@ -151,7 +167,7 @@ export function Sidebar({ view, chats, activeId, settingsOpen, onSelect, onNewCh
           <img src="/icons/icon-32.png" alt="" width={20} height={20} />
           <span>LiteChat</span>
         </div>
-        <button type="button" className={`btn btn-sm ${styles.newChat}`} onClick={onNewChat}>
+        <button type="button" className={`btn btn-sm ${styles.newChat}`} onClick={onNewChat} title="New chat (Alt+N)">
           <Icon name="plus" size={14} /> New chat
         </button>
       </div>
@@ -159,8 +175,10 @@ export function Sidebar({ view, chats, activeId, settingsOpen, onSelect, onNewCh
       <label className={styles.search}>
         <Icon name="search" size={14} />
         <input
+          id={SEARCH_ID}
           type="search"
           placeholder="Search chats"
+          title="Search titles and messages (Ctrl+K)"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           aria-label="Search chats"
@@ -176,7 +194,7 @@ export function Sidebar({ view, chats, activeId, settingsOpen, onSelect, onNewCh
             <h2 className={styles.groupLabel}>{group.label}</h2>
             <ul>
               {group.chats.map((chat) => (
-                <ChatRow key={chat.id} chat={chat} active={!settingsOpen && chat.id === activeId} onSelect={() => onSelect(chat.id)} />
+                <ChatRow key={chat.id} chat={chat} snippet={hits.get(chat.id)} active={!settingsOpen && chat.id === activeId} onSelect={() => onSelect(chat.id)} />
               ))}
             </ul>
           </section>

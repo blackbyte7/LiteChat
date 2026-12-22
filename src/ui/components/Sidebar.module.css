@@ -48,6 +48,7 @@
   height: 30px;
   border: 0;
   background: transparent;
+  color: var(--text);
   outline: none;
 }
 .search input:focus-visible {
@@ -103,8 +104,23 @@
   background: transparent;
   text-align: left;
 }
-.itemTitle {
+.item[data-snippet] {
+  height: 46px;
+}
+.itemText {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.itemSnippet {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.itemTitle {
   overflow: hidden;
   font-size: 13.5px;
   text-overflow: ellipsis;

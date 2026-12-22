@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { ApiKeys, Chat, ModelRef, RemoteModels, Settings } from '../../lib/types';
-import { PROVIDER_LABELS, resolveModel } from '../../lib/models';
+import { useCallback, useLayoutEffect, useRef, useState, type DragEvent } from 'react';
+import type { ApiKeys, Chat, ChatMessage, ModelRef, ProviderId, RemoteModels, Settings } from '../../lib/types';
+import { PROVIDERS } from '../../lib/types';
+import { PROVIDER_LABELS, PROVIDER_TAGLINES, resolveModel } from '../../lib/models';
 import { isConfigured } from '../../lib/settings';
 import { useHostAccess } from '../hooks/useHostAccess';
 import { chatToMarkdown, safeFilename } from '../../lib/format';
@@ -18,7 +19,7 @@ interface Props {
   settings: Settings;
   keys: ApiKeys;
   remote: RemoteModels;
-  onOpenSettings: () => void;
+  onOpenSettings: (provider?: ProviderId) => void;
   onToggleSidebar?: () => void;
 }
 
@@ -73,8 +74,34 @@ function ChatInstructions({ chat, fallback, onClose }: { chat: Chat; fallback: s
   );
 }
 
+function ConnectProvider({ onPick }: { onPick: (provider: ProviderId) => void }) {
+  return (
+    <div className={styles.welcome}>
+      <div className={styles.welcomeIcon}>
+        <Icon name="key" size={22} />
+      </div>
+      <h2>Connect a provider to start</h2>
+      <p>LiteChat uses your own API key. It stays in this browser and is only sent to that provider.</p>
+      <div className={styles.suggestions}>
+        {PROVIDERS.map((p) => (
+          <button key={p} type="button" className={styles.providerChoice} onClick={() => onPick(p)}>
+            <span className="provider-dot" data-provider={p} />
+            <span>
+              <strong>{PROVIDER_LABELS[p]}</strong>
+              <small>{PROVIDER_TAGLINES[p]}</small>
+            </span>
+            <Icon name="chevronRight" size={14} />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function ChatView({ chat, settings, keys, remote, onOpenSettings, onToggleSidebar }: Props) {
   const [showInstructions, setShowInstructions] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [scrolledUp, setScrolledUp] = useState(false);
   const hostAccess = useHostAccess(chat.model.provider, settings);
   const toast = useToast();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -82,6 +109,7 @@ export function ChatView({ chat, settings, keys, remote, onOpenSettings, onToggl
   const composerRef = useRef<ComposerHandle>(null);
   const model = resolveModel(chat.model, remote);
   const label = PROVIDER_LABELS[chat.model.provider];
+  const unconfigured = PROVIDERS.every((p) => !keys[p] && !remote[p]);
   const setupHint = !isConfigured(chat.model.provider, keys)
     ? `No ${label} API key yet.`
     : !hostAccess
@@ -89,6 +117,7 @@ export function ChatView({ chat, settings, keys, remote, onOpenSettings, onToggl
       : null;
   const busy = chat.messages.some((m) => m.status === 'streaming');
   const last = chat.messages[chat.messages.length - 1];
+  const isEmpty = chat.messages.length === 0;
 
   const run = useCallback(
     async (fn: () => Promise<unknown>) => {
@@ -103,23 +132,47 @@ export function ChatView({ chat, settings, keys, remote, onOpenSettings, onToggl
     [toast],
   );
 
+  // Another chat opens at its latest message. Must stay above the effect that scrolls.
+  useLayoutEffect(() => {
+    stickRef.current = true;
+  }, [chat.id]);
+
   // Keep the view pinned to the bottom while streaming, unless the user scrolled up.
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (el && stickRef.current) el.scrollTop = el.scrollHeight;
-  }, [chat.messages.length, last?.content, last?.reasoning, last?.status]);
-
-  useEffect(() => {
-    stickRef.current = true;
-    const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [chat.id]);
+    if (el && stickRef.current) el.scrollTop = isEmpty ? 0 : el.scrollHeight;
+  }, [chat.id, isEmpty, chat.messages.length, last?.content, last?.reasoning, last?.status]);
 
   const onScroll = () => {
     const el = scrollRef.current;
     if (!el) return;
     stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_THRESHOLD;
+    setScrolledUp(!stickRef.current);
   };
+
+  const jumpToLatest = () => {
+    const el = scrollRef.current;
+    el?.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  };
+
+  const onDragOver = (e: DragEvent) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    setDragging(true);
+  };
+  const onDragLeave = (e: DragEvent) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+  };
+  const onDrop = (e: DragEvent) => {
+    if (!e.dataTransfer.files.length) return;
+    e.preventDefault();
+    setDragging(false);
+    composerRef.current?.addFiles(e.dataTransfer.files);
+  };
+
+  const modelName = (m: ChatMessage) => m.model && resolveModel(m.model, remote).name;
+  const servedByName = (m: ChatMessage) =>
+    m.model && m.servedBy && resolveModel({ provider: m.model.provider, model: m.servedBy }, remote).name;
 
   const onEdit = useCallback(
     (messageId: string, content: string) => void run(() => send({ type: 'editAndResend', chatId: chat.id, messageId, content })),
@@ -132,7 +185,15 @@ export function ChatView({ chat, settings, keys, remote, onOpenSettings, onToggl
   const insertSuggestion = (text: string) => composerRef.current?.setDraft(text);
 
   return (
-    <section className={styles.chat} aria-label={chat.title}>
+    <section className={styles.chat} aria-label={chat.title} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
+      {dragging && (
+        <div className={styles.dropHint} aria-hidden="true">
+          <Icon name="paperclip" size={20} /> Drop images, PDFs or text files to attach them
+        </div>
+      )}
+      <div className="sr-only" role="status">
+        {busy ? 'Generating a reply' : last?.role === 'assistant' ? 'Reply finished' : ''}
+      </div>
       <header className={styles.header}>
         {onToggleSidebar && (
           <button type="button" className="icon-btn" onClick={onToggleSidebar} aria-label="Show chats">
@@ -157,7 +218,7 @@ export function ChatView({ chat, settings, keys, remote, onOpenSettings, onToggl
           <button
             type="button"
             className="icon-btn"
-            onClick={() => download(`${safeFilename(chat.title)}.md`, chatToMarkdown(chat), 'text/markdown')}
+            onClick={() => download(`${safeFilename(chat.title)}.md`, chatToMarkdown(chat, remote), 'text/markdown')}
             aria-label="Export chat as Markdown"
             title="Export as Markdown"
           >
@@ -172,7 +233,9 @@ export function ChatView({ chat, settings, keys, remote, onOpenSettings, onToggl
 
       <div className={styles.scroll} ref={scrollRef} onScroll={onScroll}>
         <div className={styles.thread}>
-          {chat.messages.length === 0 ? (
+          {chat.messages.length === 0 && unconfigured ? (
+            <ConnectProvider onPick={onOpenSettings} />
+          ) : chat.messages.length === 0 ? (
             <div className={styles.welcome}>
               <div className={styles.welcomeIcon}>
                 <Icon name="sparkle" size={22} />
@@ -194,6 +257,8 @@ export function ChatView({ chat, settings, keys, remote, onOpenSettings, onToggl
               <MessageItem
                 key={m.id}
                 message={m}
+                modelName={modelName(m)}
+                servedByName={servedByName(m)}
                 isLast={i === chat.messages.length - 1}
                 busy={busy}
                 onEdit={onEdit}
@@ -204,16 +269,25 @@ export function ChatView({ chat, settings, keys, remote, onOpenSettings, onToggl
         </div>
       </div>
 
+      {scrolledUp && chat.messages.length > 0 && (
+        <div className={styles.jumpWrap}>
+          <button type="button" className={styles.jump} onClick={jumpToLatest}>
+            <Icon name="arrowDown" size={14} /> Jump to latest
+          </button>
+        </div>
+      )}
+
       <Composer
         key={chat.id}
         ref={composerRef}
+        chatId={chat.id}
         model={model}
-        setupHint={setupHint}
+        setupHint={unconfigured ? null : setupHint}
         busy={busy}
         sendOnEnter={settings.sendOnEnter}
         onSend={(content, images, files) => run(() => send({ type: 'sendMessage', chatId: chat.id, content, images, files }))}
         onStop={() => void run(() => send({ type: 'stop', chatId: chat.id }))}
-        onOpenSettings={onOpenSettings}
+        onOpenSettings={() => onOpenSettings(chat.model.provider)}
       />
     </section>
   );

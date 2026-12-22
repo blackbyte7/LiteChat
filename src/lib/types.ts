@@ -33,6 +33,8 @@ export interface ModelInfo extends ModelRef {
   custom?: boolean;
   /** Listed by the provider's models endpoint (as opposed to typed in by the user). */
   remote?: boolean;
+  /** Superseded but still served: listed under "More models" instead of up front. */
+  previous?: boolean;
 }
 
 export type MessageStatus = 'streaming' | 'done' | 'stopped' | 'error' | 'interrupted';
@@ -64,6 +66,8 @@ export interface ChatMessage {
   status?: MessageStatus;
   error?: string;
   reasoning?: string;
+  /** Time from sending the request to the first word of the reply. */
+  thinkingMs?: number;
   usage?: TokenUsage;
   /** Why generation stopped when it is worth telling the user (max_tokens, refusal, …). */
   finishNote?: string;
@@ -119,7 +123,12 @@ export interface RemoteModel {
   id: string;
   name?: string;
   contextWindow?: number;
+  maxOutput?: number;
   vision?: boolean;
+  documents?: boolean;
+  /** Set only when the provider reports it. */
+  reasoning?: boolean;
+  efforts?: Effort[];
 }
 
 export interface RemoteModelList {

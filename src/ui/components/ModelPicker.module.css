@@ -30,29 +30,6 @@
   white-space: nowrap;
 }
 
-.dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--text-3);
-}
-.dot[data-provider='anthropic'] {
-  background: #d97757;
-}
-.dot[data-provider='openai'] {
-  background: #10a37f;
-}
-.dot[data-provider='gemini'] {
-  background: #4285f4;
-}
-.dot[data-provider='openrouter'] {
-  background: #6467f2;
-}
-.dot[data-provider='ollama'] {
-  background: var(--text-2);
-}
-
 .popover {
   position: absolute;
   top: calc(100% + 6px);

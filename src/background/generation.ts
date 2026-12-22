@@ -3,7 +3,8 @@ import { KEYLESS_PROVIDERS, PROVIDER_LABELS, canonicalRef, resolveEffort, resolv
 import { getApiKeys, getChat, getFiles, getImages, getRemoteModels, getSettings, putChat } from '../lib/storage';
 import { hasHostAccess } from '../lib/permissions';
 import { nowIso } from '../lib/id';
-import { friendlyError, isAbortError, providers } from './providers';
+import { providers } from './providers';
+import { friendlyError, isAbortError } from './providers/errors';
 import {
   decodeTextDataUrl,
   inlineTextFile,
@@ -12,6 +13,7 @@ import {
   type HistoryImage,
   type HistoryMessage,
 } from './providers/types';
+import { keepAliveWhile } from './keepalive';
 import { enqueue } from './queue';
 
 /** Streaming writes are batched to about ten per second. */
@@ -80,9 +82,14 @@ function patchMessage(chatId: string, messageId: string, patch: (m: ChatMessage)
  * Stream a reply into the assistant message `assistantId` (already stored with
  * status "streaming"). Runs to completion even if every UI page is closed.
  */
-export async function runGeneration(chat: Chat, assistantId: string): Promise<void> {
+export function runGeneration(chat: Chat, assistantId: string): Promise<void> {
   const controller = new AbortController();
   active.set(chat.id, controller);
+  return keepAliveWhile(() => generate(chat, assistantId, controller)).finally(() => active.delete(chat.id));
+}
+
+async function generate(chat: Chat, assistantId: string, controller: AbortController): Promise<void> {
+  const startedAt = Date.now();
 
   const assistantIndex = chat.messages.findIndex((m) => m.id === assistantId);
   const prior = chat.messages.slice(0, assistantIndex);
@@ -91,6 +98,7 @@ export async function runGeneration(chat: Chat, assistantId: string): Promise<vo
 
   let content = '';
   let reasoning = '';
+  let thinkingMs: number | undefined;
   let dirty = false;
   let lastFlush = 0;
   let pending: Promise<void> = Promise.resolve();
@@ -98,7 +106,7 @@ export async function runGeneration(chat: Chat, assistantId: string): Promise<vo
   const flush = () => {
     dirty = false;
     lastFlush = Date.now();
-    const snapshot = { content, reasoning };
+    const snapshot = { content, reasoning, thinkingMs };
     pending = patchMessage(chat.id, assistantId, (m) => ({ ...m, ...snapshot }));
     return pending;
   };
@@ -109,7 +117,7 @@ export async function runGeneration(chat: Chat, assistantId: string): Promise<vo
       chat.id,
       assistantId,
       (m) => {
-        const next: ChatMessage = { ...m, content, ...patch };
+        const next: ChatMessage = { ...m, content, thinkingMs, ...patch };
         if (reasoning.trim()) next.reasoning = reasoning.trim();
         else delete next.reasoning;
         return next;
@@ -126,7 +134,7 @@ export async function runGeneration(chat: Chat, assistantId: string): Promise<vo
       throw new Error(`Add your ${PROVIDER_LABELS[provider]} API key in Settings to use ${model.name}.`);
     }
     if (!(await hasHostAccess(provider, settings))) {
-      throw new Error(`LiteChat needs permission to reach ${PROVIDER_LABELS[provider]}. Grant it in Settings → API keys.`);
+      throw new Error(`LiteChat needs permission to reach ${PROVIDER_LABELS[provider]}. Grant it in Settings → Providers.`);
     }
     const providerSettings = settings.providers[provider];
     const history = await buildHistory(prior);
@@ -153,6 +161,7 @@ export async function runGeneration(chat: Chat, assistantId: string): Promise<vo
     for await (const event of events) {
       switch (event.type) {
         case 'text':
+          thinkingMs ??= Date.now() - startedAt;
           content += event.text;
           dirty = true;
           break;
@@ -171,7 +180,9 @@ export async function runGeneration(chat: Chat, assistantId: string): Promise<vo
       if (dirty && Date.now() - lastFlush >= FLUSH_INTERVAL_MS) void flush();
     }
 
-    await finish({ status: 'done', usage, finishNote: note, servedBy, error: undefined });
+    // Most SDK streams end without an error when they are aborted.
+    if (controller.signal.aborted) await finish({ status: 'stopped', usage });
+    else await finish({ status: 'done', usage, finishNote: note, servedBy, error: undefined });
   } catch (err) {
     if (controller.signal.aborted || isAbortError(err)) {
       await finish({ status: 'stopped' });
@@ -179,8 +190,6 @@ export async function runGeneration(chat: Chat, assistantId: string): Promise<vo
       console.error('[LiteChat] generation failed', err);
       await finish({ status: 'error', error: friendlyError(provider, err) });
     }
-  } finally {
-    active.delete(chat.id);
   }
 }
 

@@ -9,6 +9,7 @@ import {
   KEY_INDEX,
   attachmentKeysOf,
   chatKey,
+  collectOrphans,
   getApiKeys,
   getChat,
   getChatIndex,
@@ -24,7 +25,8 @@ import {
   type KV,
 } from '../lib/storage';
 import { newId, nowIso } from '../lib/id';
-import { friendlyError, providers } from './providers';
+import { providers } from './providers';
+import { friendlyError } from './providers/errors';
 import { isGenerating, markInterrupted, runGeneration, stopGeneration } from './generation';
 import { enqueue } from './queue';
 
@@ -81,7 +83,7 @@ async function refreshModels(provider: ProviderId): Promise<number> {
     const models = await withTimeout(20_000, (signal) =>
       providers[provider].listModels({ apiKey, baseUrl: settings.ollamaUrl }, signal),
     );
-    await saveRemoteModels(provider, { fetchedAt: nowIso(), models });
+    await enqueue(() => saveRemoteModels(provider, { fetchedAt: nowIso(), models }));
     return models.length;
   } catch (err) {
     throw new Error(friendlyError(provider, err), { cause: err });
@@ -236,6 +238,8 @@ async function handle(command: Command): Promise<unknown> {
 }
 
 async function initialize(): Promise<void> {
+  // Keys live in storage.local: keep it out of reach of content scripts.
+  await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(() => undefined);
   try {
     const { migratedChats } = await migrateStorage(local(), chrome.storage.sync as unknown as KV);
     if (migratedChats) console.info(`[LiteChat] migrated ${migratedChats} chats from v0.3`);
@@ -252,6 +256,7 @@ async function initialize(): Promise<void> {
     }
   });
   void refreshStaleModelLists();
+  enqueue(() => collectOrphans()).catch((err: unknown) => console.error('[LiteChat] cleanup failed', err));
 }
 
 const ready = initialize();

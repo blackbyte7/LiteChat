@@ -6,10 +6,11 @@ import { defineConfig } from '@playwright/test';
  */
 export default defineConfig({
   testDir: '../tests/screenshots',
-  timeout: 60_000,
+  timeout: 40_000,
   workers: 1,
   reporter: 'list',
-  use: { baseURL: 'http://localhost:5174', viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 },
+  // The same browser the end-to-end tests install.
+  use: { channel: 'chromium', actionTimeout: 10_000, baseURL: 'http://localhost:5174', viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 },
   webServer: {
     command: 'npm run harness',
     url: 'http://localhost:5174/harness.html',

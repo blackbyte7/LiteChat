@@ -18,11 +18,14 @@ function useStorageKey<T>(key: string | null, parse: (raw: unknown) => T, initia
   useEffect(() => {
     if (!key) return;
     let cancelled = false;
+    let changed = false;
     chrome.storage.local.get(key).then((r) => {
-      if (!cancelled) setState({ key, value: parse(r[key]), loaded: true });
+      // A change that arrived first is newer than this read.
+      if (!cancelled && !changed) setState({ key, value: parse(r[key]), loaded: true });
     });
     const onChange = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
       if (area !== 'local' || !(key in changes)) return;
+      changed = true;
       setState({ key, value: parse(changes[key]!.newValue), loaded: true });
     };
     chrome.storage.onChanged.addListener(onChange);

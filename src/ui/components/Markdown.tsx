@@ -2,6 +2,7 @@ import { memo, useState, type ComponentPropsWithoutRef, type ReactNode } from 'r
 import ReactMarkdown, { type Components, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
+import { remarkImagesToLinks } from '../remarkImages';
 import { Icon } from './Icon';
 
 function textOf(node: ReactNode): string {
@@ -62,11 +63,11 @@ const components: Components = {
   ),
 };
 
-const remarkPlugins: Options['remarkPlugins'] = [remarkGfm];
+const remarkPlugins: Options['remarkPlugins'] = [remarkGfm, remarkImagesToLinks];
 // Only highlight blocks that name a language; unknown languages stay plain text.
 const rehypePlugins: Options['rehypePlugins'] = [[rehypeHighlight, { detect: false }]];
 
-/** Model output is rendered as Markdown without raw HTML (`skipHtml`). */
+/** Model output is rendered as Markdown without raw HTML (`skipHtml`) or remote images. */
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
     <div className="md">

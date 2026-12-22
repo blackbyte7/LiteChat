@@ -5,8 +5,10 @@ import { normalizeTurns, parseDataUrl } from './types';
 import { buildAnthropicParams, toAnthropicMessages } from './anthropic';
 import { buildOpenAIParams, toOpenAIInput } from './openai';
 import { buildGeminiParams, isGeminiChatModel, toGeminiContents } from './gemini';
-import { buildCompatParams } from './compat';
-import { isOpenAIChatModel } from './openai';
+import OpenAI from 'openai';
+import { addOpenRouterReasoning, buildCompatParams, mapOpenRouterModel } from './compat';
+import { isOpenAIChatModel, isSummaryRejection } from './openai';
+import { errorDetail, friendlyError, isAbortError } from './errors';
 import { decodeTextDataUrl, inlineTextFile } from './types';
 
 const PNG = 'data:image/png;base64,iVBORw0KGgo=';
@@ -56,7 +58,7 @@ describe('parseDataUrl', () => {
 
 describe('anthropic', () => {
   it('puts images before text and never sends sampling parameters', () => {
-    const params = buildAnthropicParams(request('anthropic', 'claude-opus-5-5', { effort: 'high' }));
+    const params = buildAnthropicParams(request('anthropic', 'claude-opus-5-6', { effort: 'high' }));
     expect(params).not.toHaveProperty('temperature');
     expect(params).not.toHaveProperty('top_p');
     expect(params).not.toHaveProperty('top_k');
@@ -69,7 +71,7 @@ describe('anthropic', () => {
   });
 
   it('enables server-side fallbacks only on models that support them', () => {
-    expect(buildAnthropicParams(request('anthropic', 'claude-opus-5-5'))).toMatchObject({
+    expect(buildAnthropicParams(request('anthropic', 'claude-opus-5-6'))).toMatchObject({
       fallbacks: 'default',
       betas: ['server-side-fallback-2026-07-01'],
     });
@@ -77,7 +79,7 @@ describe('anthropic', () => {
   });
 
   it('sends a minimal request for custom models', () => {
-    const params = buildAnthropicParams(request('anthropic', 'claude-some-future-model', { effort: 'high' }));
+    const params = buildAnthropicParams(request('anthropic', 'claude-some-future-model'));
     expect(params).not.toHaveProperty('thinking');
     expect(params).not.toHaveProperty('output_config');
   });
@@ -127,15 +129,19 @@ describe('gemini', () => {
   });
 
   it('sends the system instruction and thinking level', () => {
-    const params = buildGeminiParams(request('gemini', 'gemini-4-hydrogen', { effort: 'xhigh' }));
+    const params = buildGeminiParams(request('gemini', 'gemini-helium', { effort: 'xhigh' }));
     expect(params.config?.systemInstruction).toBe('Be brief.');
     expect(params.config?.thinkingConfig).toEqual({ includeThoughts: true, thinkingLevel: 'XHIGH' });
+  });
+
+  it('opts out of request logging', () => {
+    expect(buildGeminiParams(request('gemini', 'gemini-helium')).config?.store).toBe(false);
   });
 });
 
 describe('attachments', () => {
   it('sends PDFs as native document parts to each provider', () => {
-    const claude = buildAnthropicParams(request('anthropic', 'claude-opus-5-5', { messages: withPdf }));
+    const claude = buildAnthropicParams(request('anthropic', 'claude-opus-5-6', { messages: withPdf }));
     const blocks = claude.messages[0]!.content as { type: string; title?: string }[];
     expect(blocks.map((b) => b.type)).toEqual(['document', 'image', 'text']);
     expect(blocks[0]!.title).toBe('report.pdf');
@@ -156,7 +162,7 @@ describe('attachments', () => {
 
 describe('prompt caching', () => {
   it('turns on automatic caching for Claude', () => {
-    expect(buildAnthropicParams(request('anthropic', 'claude-sonnet-5-5')).cache_control).toEqual({ type: 'ephemeral' });
+    expect(buildAnthropicParams(request('anthropic', 'claude-sonnet-5-6')).cache_control).toEqual({ type: 'ephemeral' });
   });
 });
 
@@ -182,8 +188,71 @@ describe('model list filters', () => {
     expect(isOpenAIChatModel('gpt-6.2-sol')).toBe(true);
     expect(isOpenAIChatModel('text-embedding-3-large')).toBe(false);
     expect(isOpenAIChatModel('gpt-realtime-2.1')).toBe(false);
-    expect(isGeminiChatModel('gemini-4-hydrogen', ['generateContent'])).toBe(true);
+    expect(isOpenAIChatModel('chat-latest')).toBe(true);
+    expect(isGeminiChatModel('gemini-helium', ['generateContent'])).toBe(true);
+    expect(isGeminiChatModel('gemini-nano-banana-3', ['generateContent'])).toBe(false);
+    expect(isGeminiChatModel('gemini-omni-1.2-flash', ['generateContent'])).toBe(false);
+    expect(isGeminiChatModel('gemini-decision-1', ['generateContent'])).toBe(false);
     expect(isGeminiChatModel('gemini-4-live', ['generateContent'])).toBe(false);
     expect(isGeminiChatModel('gemini-embedding-2', ['embedContent'])).toBe(false);
+  });
+});
+
+describe('openrouter models', () => {
+  it('reads reasoning support from the listing', () => {
+    expect(mapOpenRouterModel({ id: 'a/b', reasoning: { mandatory: true, supported_efforts: null } })).toMatchObject({
+      reasoning: true,
+      efforts: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+    });
+    expect(mapOpenRouterModel({ id: 'a/b', reasoning: { supported_efforts: ['high', 'low'] } })!.efforts).toEqual(['low', 'high']);
+    expect(mapOpenRouterModel({ id: 'a/b', reasoning: { mandatory: false } })).toMatchObject({ reasoning: true, efforts: [] });
+    expect(mapOpenRouterModel({ id: 'a/b' })!.reasoning).toBeUndefined();
+    expect(mapOpenRouterModel({ id: 'a/b:batch' })).toBeNull();
+  });
+
+  it('sends effort and hides reasoning only for reasoning models', () => {
+    const base = request('openrouter', 'a/b', { effort: 'high', showReasoning: false });
+    const plain = buildCompatParams(base, true);
+    addOpenRouterReasoning(plain, base);
+    expect(plain).not.toHaveProperty('reasoning');
+    const reasoning = { ...base, model: { ...base.model, reasoning: true } };
+    const params = buildCompatParams(reasoning, true);
+    addOpenRouterReasoning(params, reasoning);
+    expect(params).toHaveProperty('reasoning', { effort: 'high', exclude: true });
+  });
+});
+
+describe('errors', () => {
+  const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
+
+  it('extracts the message from JSON bodies', () => {
+    const google = '{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}';
+    expect(errorDetail(httpError(400, google))).toBe('API key not valid. Please pass a valid API key.');
+    expect(errorDetail(httpError(400, '400 {"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long"}}'))).toBe(
+      'prompt is too long',
+    );
+    expect(errorDetail(httpError(400, '400 Unsupported value {x}'))).toBe('Unsupported value {x}');
+    expect(friendlyError('gemini', httpError(400, google))).toContain('rejected the API key');
+  });
+
+  it('tells keys, billing, permissions and rate limits apart', () => {
+    expect(friendlyError('anthropic', httpError(400, 'Your credit balance is too low to access the Anthropic API.'))).toContain('billing');
+    expect(friendlyError('openai', httpError(429, '429 You exceeded your current quota, please check your plan'))).toContain('billing');
+    expect(friendlyError('openai', httpError(429, '429 Rate limit reached'))).toContain('rate limit');
+    expect(friendlyError('openai', httpError(403, '403 Country not supported'))).toBe('OpenAI refused the request: Country not supported');
+    expect(friendlyError('anthropic', new Error('{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}'))).toContain('overloaded');
+  });
+
+  it('recognizes aborts and rejected reasoning summaries', () => {
+    expect(isAbortError(new OpenAI.APIUserAbortError())).toBe(true);
+    expect(isAbortError(new Error('boom'))).toBe(false);
+    const rejected = OpenAI.APIError.generate(
+      400,
+      { error: { message: 'Your organization must be verified to generate reasoning summaries.', param: 'reasoning.summary' } },
+      undefined,
+      new Headers(),
+    );
+    expect(isSummaryRejection(rejected)).toBe(true);
+    expect(isSummaryRejection(httpError(400, 'nope'))).toBe(false);
   });
 });

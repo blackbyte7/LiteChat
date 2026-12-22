@@ -4,7 +4,6 @@ import {
   useRef,
   useState,
   type ClipboardEvent,
-  type DragEvent,
   type KeyboardEvent,
   type Ref,
 } from 'react';
@@ -14,6 +13,7 @@ import { formatTokens } from '../../lib/models';
 import { saveFiles, saveImages } from '../../lib/storage';
 import { newId } from '../../lib/id';
 import { ACCEPT_ATTRIBUTE, MAX_ATTACHMENTS, attachmentKind, formatBytes, prepareFile, prepareImage } from '../files';
+import { getDraft, saveDraft } from '../drafts';
 import { primeImageCache } from '../hooks/useStorage';
 import { Icon } from './Icon';
 import { useToast } from './Toast';
@@ -25,10 +25,12 @@ type Pending =
 
 export interface ComposerHandle {
   setDraft: (text: string) => void;
+  addFiles: (files: Iterable<File>) => void;
 }
 
 interface Props {
   ref?: Ref<ComposerHandle>;
+  chatId: string;
   model: ModelInfo;
   /** Null when the provider is ready; otherwise what to tell the user. */
   setupHint: string | null;
@@ -39,38 +41,24 @@ interface Props {
   onOpenSettings: () => void;
 }
 
-const MAX_HEIGHT = 220;
-
-export function Composer({ ref, model, setupHint, busy, sendOnEnter, onSend, onStop, onOpenSettings }: Props) {
-  const [text, setText] = useState('');
+export function Composer({ ref, chatId, model, setupHint, busy, sendOnEnter, onSend, onStop, onOpenSettings }: Props) {
+  const [text, setTextState] = useState(() => getDraft(chatId));
   const [pending, setPending] = useState<Pending[]>([]);
-  const [dragging, setDragging] = useState(false);
   const [sending, setSending] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const toast = useToast();
 
-  useImperativeHandle(ref, () => ({
-    setDraft: (draft: string) => {
-      setText(draft);
-      requestAnimationFrame(() => {
-        const el = textareaRef.current;
-        el?.focus();
-        el?.setSelectionRange(draft.length, draft.length);
-      });
-    },
-  }));
-
-  useEffect(() => {
-    textareaRef.current?.focus();
-  }, []);
+  const setText = (next: string) => {
+    setTextState(next);
+    saveDraft(chatId, next);
+  };
 
   useEffect(() => {
     const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, MAX_HEIGHT)}px`;
-  }, [text]);
+    el?.focus();
+    el?.setSelectionRange(el.value.length, el.value.length);
+  }, []);
 
   const addFiles = async (files: Iterable<File>) => {
     const list = Array.from(files);
@@ -107,29 +95,45 @@ export function Composer({ ref, model, setupHint, busy, sendOnEnter, onSend, onS
     }
   };
 
+  useImperativeHandle(ref, () => ({
+    addFiles: (files) => void addFiles(files),
+    setDraft: (draft: string) => {
+      setText(draft);
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        el?.focus();
+        el?.setSelectionRange(draft.length, draft.length);
+      });
+    },
+  }));
+
   const canSend = !busy && !sending && (text.trim() !== '' || pending.length > 0);
 
   const submit = async () => {
     if (!canSend) return;
     setSending(true);
+    // The popup can close before the worker answers; a sent message must not come back as a draft.
+    saveDraft(chatId, '');
+    let sent = false;
     try {
       const images = pending.filter((p) => p.kind === 'image');
       const files = pending.filter((p) => p.kind === 'file');
       await saveImages(Object.fromEntries(images.map((i) => [i.id, i.dataUrl])));
       await saveFiles(Object.fromEntries(files.map((f) => [f.id, f.dataUrl])));
       images.forEach((i) => primeImageCache(i.id, i.dataUrl));
-      const ok = await onSend(
+      sent = await onSend(
         text,
         images.map((i) => i.id),
         files.map(({ id, name, mediaType, size }) => ({ id, name, mediaType, size })),
       );
-      if (ok) {
+      if (sent) {
         setText('');
         setPending([]);
       }
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not send the message.', 'error');
     } finally {
+      if (!sent) saveDraft(chatId, text);
       setSending(false);
       textareaRef.current?.focus();
     }
@@ -152,12 +156,6 @@ export function Composer({ ref, model, setupHint, busy, sendOnEnter, onSend, onS
     }
   };
 
-  const onDrop = (e: DragEvent) => {
-    e.preventDefault();
-    setDragging(false);
-    void addFiles(e.dataTransfer.files);
-  };
-
   const tokens = estimateTokens(text);
 
   return (
@@ -171,20 +169,7 @@ export function Composer({ ref, model, setupHint, busy, sendOnEnter, onSend, onS
           </button>
         </div>
       )}
-      <div
-        className={styles.composer}
-        data-dragging={dragging || undefined}
-        onDragOver={(e) => {
-          if (e.dataTransfer.types.includes('Files')) {
-            e.preventDefault();
-            setDragging(true);
-          }
-        }}
-        onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false);
-        }}
-        onDrop={onDrop}
-      >
+      <div className={styles.composer}>
         {pending.length > 0 && (
           <div className={styles.pendingImages}>
             {pending.map((p) =>

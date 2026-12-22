@@ -9,14 +9,15 @@ type BuiltinModel = Omit<ModelInfo, 'documents'> & { documents?: boolean };
 /**
  * Built-in models, current as of December 2026. Order within a provider is the
  * order shown in the picker; the first entry is the provider default.
- * Users can add any other model id in Settings → Models.
+ * `previous` models are superseded but still served, so chats that use them
+ * keep working unchanged. Users can add any other model id in Settings.
  */
 const BUILTIN: BuiltinModel[] = [
   // ── Anthropic ────────────────────────────────────────────────────────────
   {
     provider: 'anthropic',
-    model: 'claude-opus-5-5',
-    name: 'Claude Opus 5.5',
+    model: 'claude-opus-5-6',
+    name: 'Claude Opus 5.6',
     description: 'Most capable Opus. Best default for hard tasks.',
     contextWindow: 1_000_000,
     maxOutput: 128_000,
@@ -28,14 +29,14 @@ const BUILTIN: BuiltinModel[] = [
   },
   {
     provider: 'anthropic',
-    model: 'claude-sonnet-5-5',
-    name: 'Claude Sonnet 5.5',
+    model: 'claude-sonnet-5-6',
+    name: 'Claude Sonnet 5.6',
     description: 'Fast and capable for everyday work.',
     contextWindow: 1_000_000,
     maxOutput: 128_000,
     vision: true,
     efforts: ALL_EFFORTS_FROM_LOW,
-    defaultEffort: 'high',
+    defaultEffort: 'medium',
     fallbacks: true,
     reasoning: true,
   },
@@ -64,6 +65,34 @@ const BUILTIN: BuiltinModel[] = [
     fallbacks: true,
     reasoning: true,
   },
+  {
+    provider: 'anthropic',
+    model: 'claude-opus-5-5',
+    name: 'Claude Opus 5.5',
+    description: 'Previous Opus. Works without data retention.',
+    contextWindow: 1_000_000,
+    maxOutput: 128_000,
+    vision: true,
+    efforts: ALL_EFFORTS_FROM_LOW,
+    defaultEffort: 'medium',
+    fallbacks: true,
+    reasoning: true,
+    previous: true,
+  },
+  {
+    provider: 'anthropic',
+    model: 'claude-sonnet-5-5',
+    name: 'Claude Sonnet 5.5',
+    description: 'Previous Sonnet.',
+    contextWindow: 1_000_000,
+    maxOutput: 128_000,
+    vision: true,
+    efforts: ALL_EFFORTS_FROM_LOW,
+    defaultEffort: 'high',
+    fallbacks: true,
+    reasoning: true,
+    previous: true,
+  },
 
   // ── OpenAI ───────────────────────────────────────────────────────────────
   {
@@ -79,13 +108,14 @@ const BUILTIN: BuiltinModel[] = [
   },
   {
     provider: 'openai',
-    model: 'gpt-6.2-astra',
-    name: 'GPT-6.2 Astra',
+    model: 'gpt-6.3-astra',
+    name: 'GPT-6.3 Astra',
     description: 'OpenAI’s flagship for complex reasoning and coding.',
     contextWindow: 1_050_000,
     maxOutput: 128_000,
     vision: true,
     efforts: ALL_EFFORTS_FROM_LOW,
+    defaultEffort: 'medium',
     reasoning: true,
   },
   {
@@ -109,19 +139,32 @@ const BUILTIN: BuiltinModel[] = [
     maxOutput: 128_000,
     vision: true,
     efforts: ALL_EFFORTS_FROM_NONE,
+    defaultEffort: 'medium',
     reasoning: true,
+  },
+  {
+    provider: 'openai',
+    model: 'gpt-6.2-astra',
+    name: 'GPT-6.2 Astra',
+    description: 'Previous flagship.',
+    contextWindow: 1_050_000,
+    maxOutput: 128_000,
+    vision: true,
+    efforts: ALL_EFFORTS_FROM_LOW,
+    reasoning: true,
+    previous: true,
   },
 
   // ── Google ───────────────────────────────────────────────────────────────
   {
     provider: 'gemini',
-    model: 'gemini-4-hydrogen',
-    name: 'Gemini 4 Hydrogen',
-    description: 'Google’s recommended default. Fast and dependable.',
-    contextWindow: 1_000_000,
+    model: 'gemini-helium',
+    name: 'Gemini Helium',
+    description: 'Newest Gemini. Fast, dependable default.',
+    contextWindow: 1_048_576,
     maxOutput: 65_536,
     vision: true,
-    efforts: ['low', 'medium', 'high', 'xhigh'],
+    efforts: ['minimal', 'low', 'medium', 'high', 'xhigh'],
     defaultEffort: 'high',
     reasoning: true,
   },
@@ -134,6 +177,7 @@ const BUILTIN: BuiltinModel[] = [
     maxOutput: 65_536,
     vision: true,
     efforts: ['low', 'medium', 'high', 'xhigh'],
+    defaultEffort: 'high',
     reasoning: true,
   },
   {
@@ -157,6 +201,7 @@ const BUILTIN: BuiltinModel[] = [
     maxOutput: 65_536,
     vision: true,
     efforts: ['low', 'medium', 'high'],
+    defaultEffort: 'medium',
     reasoning: true,
   },
   {
@@ -170,6 +215,19 @@ const BUILTIN: BuiltinModel[] = [
     efforts: ['minimal', 'low', 'medium', 'high'],
     defaultEffort: 'minimal',
     reasoning: true,
+  },
+  {
+    provider: 'gemini',
+    model: 'gemini-4-hydrogen',
+    name: 'Gemini 4 Hydrogen',
+    description: 'Predecessor of Gemini Helium.',
+    contextWindow: 1_000_000,
+    maxOutput: 65_536,
+    vision: true,
+    efforts: ['low', 'medium', 'high', 'xhigh'],
+    defaultEffort: 'high',
+    reasoning: true,
+    previous: true,
   },
 ];
 
@@ -194,12 +252,21 @@ export function canonicalRef(ref: ModelRef): ModelRef {
   const next = MODEL_ALIASES[ref.provider]?.[ref.model];
   return next ? { provider: ref.provider, model: next } : ref;
 }
+
 export const PROVIDER_LABELS: Record<ProviderId, string> = {
   anthropic: 'Anthropic',
   openai: 'OpenAI',
   gemini: 'Google Gemini',
   openrouter: 'OpenRouter',
   ollama: 'Ollama (local)',
+};
+
+export const PROVIDER_TAGLINES: Record<ProviderId, string> = {
+  anthropic: 'Claude models',
+  openai: 'GPT-6 family',
+  gemini: 'Has a free tier',
+  openrouter: 'Many vendors, one key',
+  ollama: 'Your own models, no key',
 };
 
 export const PROVIDER_KEY_URLS: Partial<Record<ProviderId, string>> = {
@@ -234,18 +301,21 @@ export function findBuiltinModel(ref: ModelRef): ModelInfo | undefined {
   return BUILTIN_MODELS.find((m) => sameModel(m, c));
 }
 
-/** Info for a model outside the registry: conservative capabilities, no extra parameters. */
+/**
+ * Info for a model outside the registry. Capabilities the provider's list does
+ * not report stay conservative, so no parameter is sent that it might reject.
+ */
 export function customModelInfo(ref: ModelRef, remote?: RemoteModel): ModelInfo {
   return {
     ...ref,
     name: remote?.name || ref.model,
     description: remote ? ref.model : 'Custom model',
     contextWindow: remote?.contextWindow ?? 0,
-    maxOutput: 0,
+    maxOutput: remote?.maxOutput ?? 0,
     vision: remote?.vision ?? true,
-    documents: ref.provider !== 'ollama',
-    efforts: [],
-    reasoning: false,
+    documents: remote?.documents ?? ref.provider !== 'ollama',
+    efforts: remote?.efforts ?? [],
+    reasoning: remote?.reasoning ?? false,
     custom: true,
     remote: !!remote,
   };
@@ -289,7 +359,7 @@ export function listModels(settings: Settings, remote: RemoteModels = {}): Model
   return out;
 }
 
-const EFFORT_ORDER: Effort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+export const EFFORT_ORDER: readonly Effort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 /**
  * Map the user's effort preference to a level the model accepts.
@@ -297,7 +367,6 @@ const EFFORT_ORDER: Effort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhi
  */
 export function resolveEffort(model: ModelInfo, preference: Effort | 'default'): Effort | undefined {
   if (preference === 'default') return undefined;
-  if (model.custom) return undefined;
   if (model.efforts.length === 0) return undefined;
   if (model.efforts.includes(preference)) return preference;
   // Clamp to the closest supported level.
@@ -327,6 +396,8 @@ export const EFFORT_LABELS: Record<Effort | 'default', string> = {
 
 /** Effort levels offered in Settings for a provider (union over its built-in models). */
 export function effortsForProvider(provider: ProviderId): Effort[] {
+  // OpenRouter serves every vendor; each model's own levels come from its list.
+  if (provider === 'openrouter') return [...EFFORT_ORDER];
   const set = new Set(BUILTIN_MODELS.filter((m) => m.provider === provider).flatMap((m) => m.efforts));
   return EFFORT_ORDER.filter((e) => set.has(e));
 }

@@ -3,8 +3,9 @@ import { migrateStorage, convertLegacyChat } from './migration';
 import { canonicalRef, defaultModelFor, resolveEffort, resolveModel, listModels } from './models';
 import { parseBackup } from './backup';
 import { DEFAULT_SETTINGS, normalizeSettings, pickNewChatModel } from './settings';
-import { chatToMarkdown } from './format';
-import type { KV } from './storage';
+import { chatToMarkdown, formatDuration, snippetAround } from './format';
+import { collectOrphans, updateSettings, type KV } from './storage';
+import { isLocalUrl } from './permissions';
 import type { Chat, ChatSummary } from './types';
 
 function fakeArea(initial: Record<string, unknown> = {}): KV & { data: Record<string, unknown> } {
@@ -21,6 +22,9 @@ function fakeArea(initial: Record<string, unknown> = {}): KV & { data: Record<st
     },
     async remove(keys) {
       for (const k of Array.isArray(keys) ? keys : [keys]) delete data[k];
+    },
+    async getKeys() {
+      return Object.keys(data);
     },
   };
 }
@@ -65,7 +69,7 @@ describe('migrateStorage', () => {
     const index = local.data.chatIndex as ChatSummary[];
     expect(index).toHaveLength(1);
     const chat = local.data[`chat:${index[0]!.id}`] as Chat;
-    expect(chat.model).toEqual({ provider: 'anthropic', model: 'claude-opus-5-5' });
+    expect(chat.model).toEqual({ provider: 'anthropic', model: 'claude-opus-5-6' });
     const [user, reply, , failed, partial] = chat.messages;
     expect(local.data[`img:${user!.images![0]}`]).toBe('data:image/png;base64,AAAA');
     expect(reply).toMatchObject({ status: 'done', usage: { input: 5, output: 2 } });
@@ -104,7 +108,7 @@ describe('resolveEffort', () => {
     expect(resolveEffort(resolveModel({ provider: 'anthropic', model: 'claude-opus-5-5' }), 'xhigh')).toBe('xhigh');
   });
   it('clamps unsupported levels to the nearest one', () => {
-    expect(resolveEffort(resolveModel({ provider: 'openai', model: 'gpt-6.2-astra' }), 'none')).toBe('low');
+    expect(resolveEffort(resolveModel({ provider: 'openai', model: 'gpt-6.3-astra' }), 'none')).toBe('low');
     expect(resolveEffort(resolveModel({ provider: 'gemini', model: 'gemini-4-carbon' }), 'max')).toBe('high');
   });
   it('sends nothing for "default" and for custom models', () => {
@@ -122,7 +126,7 @@ describe('settings', () => {
   it('picks the first provider with a key for new chats', () => {
     expect(pickNewChatModel(DEFAULT_SETTINGS, { anthropic: '', openai: '', gemini: 'k', openrouter: '', ollama: '' })).toEqual({
       provider: 'gemini',
-      model: 'gemini-4-hydrogen',
+      model: 'gemini-helium',
     });
   });
 
@@ -189,6 +193,84 @@ describe('list-only providers', () => {
     const remote = { openrouter: { fetchedAt: 'x', models: [{ id: 'a/b', name: 'A B', contextWindow: 1000 }] } };
     expect(defaultModelFor('openrouter', remote)).toMatchObject({ model: 'a/b', name: 'A B', remote: true });
     expect(listModels(DEFAULT_SETTINGS, remote).some((m) => m.model === 'a/b')).toBe(true);
+  });
+});
+
+describe('superseded models', () => {
+  it('stay usable with their own settings and are not rewritten', () => {
+    for (const ref of [
+      { provider: 'anthropic', model: 'claude-opus-5-5' },
+      { provider: 'openai', model: 'gpt-6.2-astra' },
+      { provider: 'gemini', model: 'gemini-4-hydrogen' },
+    ] as const) {
+      expect(canonicalRef(ref)).toEqual(ref);
+      expect(resolveModel(ref)).toMatchObject({ previous: true, reasoning: true });
+      expect(defaultModelFor(ref.provider)!.previous).toBeUndefined();
+    }
+  });
+});
+
+describe('models from a provider list', () => {
+  it('use the capabilities the provider reports', () => {
+    const remote = {
+      anthropic: { fetchedAt: 'x', models: [{ id: 'claude-x', maxOutput: 32_000, reasoning: true, efforts: ['low' as const, 'high' as const] }] },
+    };
+    const model = resolveModel({ provider: 'anthropic', model: 'claude-x' }, remote);
+    expect(model).toMatchObject({ maxOutput: 32_000, reasoning: true });
+    expect(resolveEffort(model, 'max')).toBe('high');
+  });
+});
+
+describe('updateSettings', () => {
+  it('applies quick changes one after the other', async () => {
+    const area = fakeArea();
+    await Promise.all([
+      updateSettings((s) => ({ ...s, systemPrompt: 'Be brief.' }), area),
+      updateSettings((s) => ({ ...s, theme: 'dark' }), area),
+    ]);
+    expect(area.data.settings).toMatchObject({ systemPrompt: 'Be brief.', theme: 'dark' });
+  });
+
+  it('keeps working after a failed write', async () => {
+    const area = fakeArea();
+    await expect(updateSettings(() => { throw new Error('nope'); }, area)).rejects.toThrow('nope');
+    await updateSettings((s) => ({ ...s, theme: 'light' }), area);
+    expect(area.data.settings).toMatchObject({ theme: 'light' });
+  });
+});
+
+describe('collectOrphans', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const chat = { id: 'c', messages: [{ id: 'm', role: 'user', content: '', images: ['used'], files: [{ id: 'doc' }] }] };
+
+  it('removes an unused attachment only when two scans a day apart saw it', async () => {
+    const area = fakeArea({ 'chat:c': chat, 'img:used': 'x', 'file:doc': 'x', 'img:lost': 'x' });
+    expect(await collectOrphans(area, 0)).toBe(0);
+    expect(await collectOrphans(area, DAY / 2)).toBe(0);
+    area.data['img:just-attached'] = 'x';
+    expect(await collectOrphans(area, DAY + 1)).toBe(1);
+    expect(Object.keys(area.data).filter((k) => /^(img|file):/.test(k)).sort()).toEqual(['file:doc', 'img:just-attached', 'img:used']);
+  });
+});
+
+describe('formatting', () => {
+  it('shows durations and search snippets', () => {
+    expect(formatDuration(4_400)).toBe('4s');
+    expect(formatDuration(125_000)).toBe('2m 5s');
+    expect(snippetAround('one\ntwo Three four', 'three')).toBe('one two Three four');
+    expect(snippetAround('x'.repeat(50) + 'needle', 'NEEDLE')).toBe(`…${'x'.repeat(24)}needle`);
+    expect(snippetAround('Some longer introduction. **Drafts** are `kept` here', 'kept')).toBe('…Drafts are kept here');
+    expect(snippetAround('abc', 'z')).toBeNull();
+  });
+});
+
+describe('isLocalUrl', () => {
+  it('accepts what the manifest can grant', () => {
+    expect(isLocalUrl('http://localhost:11434')).toBe(true);
+    expect(isLocalUrl('http://127.0.0.1:1234')).toBe(true);
+    expect(isLocalUrl('https://localhost')).toBe(false);
+    expect(isLocalUrl('http://192.168.1.5:11434')).toBe(false);
+    expect(isLocalUrl('nonsense')).toBe(false);
   });
 });
 

@@ -1,13 +1,14 @@
 import {
   PROVIDERS,
   type ApiKeys,
+  type EffortPreference,
   type ModelRef,
   type ProviderId,
   type ProviderSettings,
   type RemoteModels,
   type Settings,
 } from './types';
-import { BUILTIN_MODELS, DEFAULT_OLLAMA_URL, KEYLESS_PROVIDERS, canonicalRef, defaultModelFor } from './models';
+import { BUILTIN_MODELS, DEFAULT_OLLAMA_URL, EFFORT_ORDER, KEYLESS_PROVIDERS, canonicalRef, defaultModelFor } from './models';
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: 'system',
@@ -31,11 +32,13 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+const isEffort = (v: unknown): v is EffortPreference => v === 'default' || (EFFORT_ORDER as readonly unknown[]).includes(v);
+
 function normalizeProvider(raw: unknown, fallback: ProviderSettings): ProviderSettings {
   if (!isObject(raw)) return { ...fallback, customModels: [...fallback.customModels] };
   const max = raw.maxOutputTokens;
   return {
-    effort: typeof raw.effort === 'string' ? (raw.effort as ProviderSettings['effort']) : fallback.effort,
+    effort: isEffort(raw.effort) ? raw.effort : fallback.effort,
     maxOutputTokens: typeof max === 'number' && max > 0 ? Math.floor(max) : max === null ? null : fallback.maxOutputTokens,
     customModels: Array.isArray(raw.customModels)
       ? raw.customModels.filter((m): m is string => typeof m === 'string' && m.trim() !== '').map((m) => m.trim())

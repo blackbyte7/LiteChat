@@ -1,28 +1,32 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import type { ChatMessage, FileAttachment } from '../../lib/types';
-import { resolveModel } from '../../lib/models';
-import { formatTime } from '../../lib/format';
+import { formatDuration, formatTime } from '../../lib/format';
 import { getFiles } from '../../lib/storage';
-import { formatBytes, openDataUrl } from '../files';
+import { formatBytes, openAttachment } from '../files';
 import { useImage } from '../hooks/useStorage';
 import { CopyButton, Markdown } from './Markdown';
 import { Icon } from './Icon';
+import { ImageViewer } from './ImageViewer';
 import styles from './Chat.module.css';
 
 function Attachment({ id }: { id: string }) {
   const src = useImage(id);
+  const [open, setOpen] = useState(false);
   if (!src) return <div className={styles.attachmentPlaceholder} aria-label="Loading image" />;
   return (
-    <a href={src} target="_blank" rel="noopener noreferrer" className={styles.attachment}>
-      <img src={src} alt="Attached image" loading="lazy" />
-    </a>
+    <>
+      <button type="button" className={styles.attachment} onClick={() => setOpen(true)} aria-label="View attached image">
+        <img src={src} alt="" loading="lazy" />
+      </button>
+      {open && <ImageViewer src={src} onClose={() => setOpen(false)} />}
+    </>
   );
 }
 
 function FileChip({ file }: { file: FileAttachment }) {
   const open = async () => {
     const data = (await getFiles([file.id]))[file.id];
-    if (data) await openDataUrl(data);
+    if (data) await openAttachment(data, file.mediaType);
   };
   return (
     <button type="button" className={styles.fileChip} onClick={() => void open()} title={`Open ${file.name}`}>
@@ -37,21 +41,37 @@ function FileChip({ file }: { file: FileAttachment }) {
   );
 }
 
-function Reasoning({ text, streaming }: { text: string; streaming: boolean }) {
+/** Seconds since `since`, once the wait is long enough to wonder about. */
+function Elapsed({ since }: { since: string }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, []);
+  const ms = now - Date.parse(since);
+  return ms >= 3_000 ? <span className={styles.elapsed}>{formatDuration(ms)}</span> : null;
+}
+
+function Reasoning({ message, thinking }: { message: ChatMessage; thinking: boolean }) {
   const [open, setOpen] = useState(false);
+  const done = message.thinkingMs && message.thinkingMs >= 1_000 ? `Thought for ${formatDuration(message.thinkingMs)}` : 'Thinking';
   return (
     <div className={styles.reasoning}>
       <button type="button" className={styles.reasoningToggle} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <Icon name={open ? 'chevronDown' : 'chevronRight'} size={14} />
-        {streaming ? <span className={styles.shimmer}>Thinking…</span> : 'Thinking'}
+        {thinking ? <span className={styles.shimmer}>Thinking…</span> : done}
+        {thinking && <Elapsed since={message.createdAt} />}
       </button>
-      {open && <div className={styles.reasoningBody}>{text}</div>}
+      {open && <div className={styles.reasoningBody}>{message.reasoning}</div>}
     </div>
   );
 }
 
 interface Props {
   message: ChatMessage;
+  /** Display names of the requested model and, if different, the one that answered. */
+  modelName?: string;
+  servedByName?: string;
   isLast: boolean;
   busy: boolean;
   onEdit: (id: string, content: string) => void;
@@ -68,8 +88,6 @@ function UserMessage({ message, busy, onEdit }: Pick<Props, 'message' | 'busy' |
     const el = ref.current;
     el.focus();
     el.setSelectionRange(el.value.length, el.value.length);
-    el.style.height = 'auto';
-    el.style.height = `${el.scrollHeight}px`;
   }, [editing]);
 
   const save = () => {
@@ -103,14 +121,14 @@ function UserMessage({ message, busy, onEdit }: Pick<Props, 'message' | 'busy' |
               value={draft}
               onChange={(e) => {
                 setDraft(e.target.value);
-                e.target.style.height = 'auto';
-                e.target.style.height = `${e.target.scrollHeight}px`;
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   save();
                 } else if (e.key === 'Escape') {
+                  // Chrome would also close the popup.
+                  e.preventDefault();
                   setEditing(false);
                 }
               }}
@@ -153,20 +171,22 @@ function UserMessage({ message, busy, onEdit }: Pick<Props, 'message' | 'busy' |
   );
 }
 
-function AssistantMessage({ message, isLast, busy, onRegenerate }: Pick<Props, 'message' | 'isLast' | 'busy' | 'onRegenerate'>) {
+function AssistantMessage({ message, modelName, servedByName, isLast, busy, onRegenerate }: Omit<Props, 'onEdit'>) {
   const streaming = message.status === 'streaming';
-  const model = message.model ? resolveModel(message.model) : null;
   const waiting = streaming && !message.content;
 
   return (
     <div className={styles.assistantRow}>
-      {message.reasoning && <Reasoning text={message.reasoning} streaming={streaming && !message.content} />}
+      {message.reasoning && <Reasoning message={message} thinking={waiting} />}
 
       {waiting && !message.reasoning && (
-        <div className={styles.typing} aria-label="Waiting for reply">
-          <span />
-          <span />
-          <span />
+        <div className={styles.waiting}>
+          <div className={styles.typing} aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </div>
+          <Elapsed since={message.createdAt} />
         </div>
       )}
 
@@ -212,10 +232,10 @@ function AssistantMessage({ message, isLast, busy, onRegenerate }: Pick<Props, '
               <Icon name="refresh" size={14} />
             </button>
           )}
-          {model && (
-            <span className={styles.meta} title={message.servedBy ? `Answered by ${message.servedBy}` : model.model}>
-              {model.name}
-              {message.servedBy && ` → ${message.servedBy}`}
+          {modelName && (
+            <span className={styles.meta} title={message.servedBy ? `Answered by ${message.servedBy}` : message.model?.model}>
+              {modelName}
+              {servedByName && ` → ${servedByName}`}
             </span>
           )}
           {message.usage && (message.usage.input > 0 || message.usage.output > 0) && (

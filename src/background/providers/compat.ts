@@ -4,8 +4,8 @@ import type {
   ChatCompletionCreateParamsStreaming,
   ChatCompletionMessageParam,
 } from 'openai/resources/chat/completions/completions';
-import type { RemoteModel } from '../../lib/types';
-import { DEFAULT_OLLAMA_URL } from '../../lib/models';
+import type { Effort, RemoteModel } from '../../lib/types';
+import { DEFAULT_OLLAMA_URL, EFFORT_ORDER } from '../../lib/models';
 import { normalizeTurns, type HistoryMessage, type Provider, type ProviderAuth, type ProviderRequest, type StreamEvent } from './types';
 
 /**
@@ -19,6 +19,10 @@ interface CompatOptions {
   headers?: Record<string, string>;
   /** Accepts PDFs as `file` content parts. */
   documents: boolean;
+  /** Provider-specific additions to the request. */
+  extend?: (params: ChatCompletionCreateParamsStreaming, req: ProviderRequest) => void;
+  /** An endpoint that checks the key, when the model list is public. */
+  keyPath?: string;
   mapModel: (raw: Record<string, unknown>) => RemoteModel | null;
 }
 
@@ -66,7 +70,9 @@ function createCompatProvider(opts: CompatOptions): Provider {
 
   return {
     async *stream(req: ProviderRequest, signal: AbortSignal): AsyncGenerator<StreamEvent> {
-      const stream = await client(req).chat.completions.create(buildCompatParams(req, opts.documents), { signal });
+      const params = buildCompatParams(req, opts.documents);
+      opts.extend?.(params, req);
+      const stream = await client(req).chat.completions.create(params, { signal });
       let note: string | undefined;
       let servedBy: string | undefined;
       for await (const chunk of stream) {
@@ -89,7 +95,8 @@ function createCompatProvider(opts: CompatOptions): Provider {
     },
 
     async testKey(auth, signal) {
-      await this.listModels(auth, signal);
+      if (opts.keyPath) await client(auth).get(opts.keyPath, { signal });
+      else await this.listModels(auth, signal);
     },
 
     async listModels(auth, signal): Promise<RemoteModel[]> {
@@ -105,22 +112,44 @@ function createCompatProvider(opts: CompatOptions): Provider {
 
 export const OPENROUTER_URL = 'https://openrouter.ai/api/v1';
 
+/** OpenRouter's unified `reasoning` object; only for models whose listing reports reasoning. */
+export function addOpenRouterReasoning(params: ChatCompletionCreateParamsStreaming, req: ProviderRequest): void {
+  if (!req.model.reasoning) return;
+  const reasoning = { ...(req.effort && { effort: req.effort }), ...(!req.showReasoning && { exclude: true }) };
+  if (Object.keys(reasoning).length) Object.assign(params, { reasoning });
+}
+
+export function mapOpenRouterModel(raw: Record<string, unknown>): RemoteModel | null {
+  // Batch variants are not available for interactive requests.
+  if (String(raw.id).endsWith(':batch')) return null;
+  const arch = (raw.architecture ?? {}) as { input_modalities?: string[]; output_modalities?: string[] };
+  if (arch.output_modalities && !arch.output_modalities.includes('text')) return null;
+  const model: RemoteModel = {
+    id: String(raw.id),
+    name: typeof raw.name === 'string' ? raw.name : undefined,
+    contextWindow: typeof raw.context_length === 'number' ? raw.context_length : undefined,
+    vision: arch.input_modalities ? arch.input_modalities.includes('image') : undefined,
+  };
+  const reasoning = raw.reasoning as { mandatory?: boolean; supported_efforts?: string[] | null } | null | undefined;
+  if (reasoning) {
+    model.reasoning = true;
+    // null means every level is accepted; a missing field means none can be chosen.
+    const listed = reasoning.supported_efforts === null ? EFFORT_ORDER : (reasoning.supported_efforts ?? []);
+    model.efforts = EFFORT_ORDER.filter((e: Effort) => listed.includes(e) && !(e === 'none' && reasoning.mandatory));
+  }
+  return model;
+}
+
 export const openrouterProvider = createCompatProvider({
   baseURL: () => OPENROUTER_URL,
   apiKey: (auth) => auth.apiKey,
   // Optional attribution header recognised by OpenRouter.
-  headers: { 'X-Title': 'LiteChat' },
+  headers: { 'X-OpenRouter-Title': 'LiteChat' },
   documents: true,
-  mapModel: (raw) => {
-    const arch = (raw.architecture ?? {}) as { input_modalities?: string[]; output_modalities?: string[] };
-    if (arch.output_modalities && !arch.output_modalities.includes('text')) return null;
-    return {
-      id: String(raw.id),
-      name: typeof raw.name === 'string' ? raw.name : undefined,
-      contextWindow: typeof raw.context_length === 'number' ? raw.context_length : undefined,
-      vision: arch.input_modalities ? arch.input_modalities.includes('image') : undefined,
-    };
-  },
+  extend: addOpenRouterReasoning,
+  // GET /models answers without a valid key, so it cannot be used to test one.
+  keyPath: '/key',
+  mapModel: mapOpenRouterModel,
 });
 
 export const ollamaProvider = createCompatProvider({

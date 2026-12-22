@@ -4,6 +4,8 @@
  * streaming endpoint, so the UI and the real worker code can be exercised in
  * a normal browser tab with `npm run harness`.
  */
+import pkg from '../package.json' with { type: 'json' };
+
 type Listener = (...args: unknown[]) => unknown;
 
 const store = new Map<string, unknown>();
@@ -40,6 +42,10 @@ const local = {
   async getBytesInUse() {
     return JSON.stringify([...store]).length;
   },
+  async getKeys() {
+    return [...store.keys()];
+  },
+  async setAccessLevel() {},
 };
 
 const emptyArea = { get: async () => ({}), set: async () => {}, remove: async () => {} };
@@ -53,7 +59,8 @@ const emptyArea = { get: async () => ({}), set: async () => {}, remove: async ()
   runtime: {
     id: 'harness',
     getURL: (p: string) => `/${p}`,
-    getManifest: () => ({ version: '1.0.0-harness' }),
+    getManifest: () => ({ version: pkg.version }),
+    getPlatformInfo: async () => ({}),
     onMessage: { addListener: (l: Listener) => messageListeners.add(l) },
     sendMessage: (message: unknown) =>
       new Promise((resolve) => {
@@ -75,17 +82,17 @@ const emptyArea = { get: async () => ({}), set: async () => {}, remove: async ()
 };
 
 // ── Fake Anthropic streaming endpoint ───────────────────────────────────────
-const REPLY = `Here's what's new in **LiteChat 1.1**:
+const REPLY = `Here's what's new in **LiteChat 1.2**:
 
-1. **More providers:** OpenRouter and local Ollama, next to Claude, GPT and Gemini.
-2. **Attachments:** PDFs and text or code files, not just images.
-3. **Per-chat instructions** and **backup import**.
+1. **New models:** Claude Opus 5.6 and Sonnet 5.6, GPT-6.3 Astra and Gemini Helium.
+2. **Search** finds text inside your messages, not just titles.
+3. **Drafts** are kept when the popup closes.
 
 | Provider | Default model |
 | --- | --- |
-| Anthropic | Claude Opus 5.5 |
+| Anthropic | Claude Opus 5.6 |
 | OpenAI | GPT-6.2 Sol |
-| Google | Gemini 4 Hydrogen |
+| Google | Gemini Helium |
 
 \`\`\`ts
 await send({ type: 'sendMessage', chatId, content, images, files });
@@ -112,6 +119,8 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (!url.includes('api.anthropic.com')) return realFetch(input, init);
   if (url.includes('/v1/models')) {
     const data = [
+      ['claude-opus-5-6', 'Claude Opus 5.6'],
+      ['claude-sonnet-5-6', 'Claude Sonnet 5.6'],
       ['claude-opus-5-5', 'Claude Opus 5.5'],
       ['claude-sonnet-5-5', 'Claude Sonnet 5.5'],
       ['claude-haiku-5-5', 'Claude Haiku 5.5'],
@@ -147,5 +156,5 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   return new Response(sse(events), { status: 200, headers: { 'content-type': 'text/event-stream' } });
 };
 
-// Seed a key so the composer is usable.
-void local.set({ apiKeys: { anthropic: 'sk-ant-harness', openai: '', gemini: '', openrouter: '', ollama: '' } });
+// Seed a key so the composer is usable (?fresh shows the first-run screen instead).
+if (!new URLSearchParams(location.search).has('fresh')) void local.set({ apiKeys: { anthropic: 'sk-ant-harness', openai: '', gemini: '', openrouter: '', ollama: '' } });

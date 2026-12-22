@@ -33,7 +33,7 @@ export function buildOpenAIParams(req: ProviderRequest): ResponseCreateParamsStr
   if (req.systemPrompt.trim()) params.instructions = req.systemPrompt;
   if (req.maxOutputTokens) params.max_output_tokens = req.maxOutputTokens;
   // GPT-6 models reject temperature/top_p while reasoning; none are sent.
-  if (!req.model.custom) {
+  if (req.model.reasoning) {
     const reasoning: NonNullable<ResponseCreateParamsStreaming['reasoning']> = {};
     if (req.effort) reasoning.effort = req.effort;
     if (req.showReasoning && req.effort !== 'none') reasoning.summary = 'auto';
@@ -44,13 +44,28 @@ export function buildOpenAIParams(req: ProviderRequest): ResponseCreateParamsStr
 
 /** Ids from /v1/models that are chat models (not embeddings, audio, image, moderation…). */
 export function isOpenAIChatModel(id: string): boolean {
-  if (!/^(gpt-|o\d|chatgpt-)/.test(id)) return false;
+  if (!/^(gpt-|o\d|chatgpt-|chat-latest)/.test(id)) return false;
   return !/(embedding|audio|realtime|transcribe|tts|whisper|image|search|moderation|instruct|codex|live|translate)/.test(id);
+}
+
+/** Reasoning summaries can require a verified organization; the request is rejected otherwise. */
+export function isSummaryRejection(err: unknown): boolean {
+  return err instanceof OpenAI.BadRequestError && (err.param === 'reasoning.summary' || /reasoning summar/i.test(err.message));
+}
+
+async function openStream(req: ProviderRequest, signal: AbortSignal) {
+  const create = (r: ProviderRequest) => client(r).responses.create(buildOpenAIParams(r), { signal });
+  try {
+    return await create(req);
+  } catch (err) {
+    if (!req.showReasoning || !isSummaryRejection(err)) throw err;
+    return create({ ...req, showReasoning: false });
+  }
 }
 
 export const openaiProvider: Provider = {
   async *stream(req: ProviderRequest, signal: AbortSignal): AsyncGenerator<StreamEvent> {
-    const stream = await client(req).responses.create(buildOpenAIParams(req), { signal });
+    const stream = await openStream(req, signal);
     let note: string | undefined;
 
     for await (const event of stream) {

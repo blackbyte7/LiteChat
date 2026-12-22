@@ -1,10 +1,56 @@
 .chat {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
   background: var(--bg);
+}
+
+.dropHint {
+  position: absolute;
+  inset: 8px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--accent-soft) 88%, transparent);
+  color: var(--accent);
+  font-weight: 500;
+  /* Drag events keep going to the elements below. */
+  pointer-events: none;
+}
+
+.jumpWrap {
+  position: relative;
+  z-index: 5;
+  flex: none;
+  height: 0;
+}
+.jump {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+  color: var(--text-2);
+  font-size: 13px;
+  transform: translateX(-50%);
+}
+.jump:hover {
+  background: var(--surface-hover);
+  color: var(--text);
 }
 
 /* ── Header ─────────────────────────────────────────────────────────── */
@@ -94,6 +140,36 @@
   color: var(--text);
 }
 
+.providerChoice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text-3);
+  text-align: left;
+  transition: background var(--ease), border-color var(--ease);
+}
+.providerChoice:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+.providerChoice > span:nth-child(2) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.providerChoice strong {
+  color: var(--text);
+  font-weight: 500;
+}
+.providerChoice small {
+  font-size: 12px;
+}
+
 /* ── Messages ───────────────────────────────────────────────────────── */
 .userRow {
   display: flex;
@@ -155,6 +231,7 @@
 .attachment,
 .attachmentPlaceholder {
   display: block;
+  padding: 0;
   width: 120px;
   height: 120px;
   border: 1px solid var(--border);
@@ -175,6 +252,7 @@
   width: min(560px, 80vw);
 }
 .editArea {
+  field-sizing: content;
   min-height: 60px;
   max-height: 300px;
   resize: none;
@@ -227,6 +305,18 @@
   }
 }
 
+.elapsed {
+  margin-left: 2px;
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.waiting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .typing {
   display: flex;
   gap: 4px;
@@ -338,12 +428,6 @@
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent);
 }
-.composer[data-dragging] {
-  border-style: dashed;
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
 .pendingImages {
   display: flex;
   flex-wrap: wrap;
@@ -443,6 +527,7 @@
 }
 
 .input {
+  field-sizing: content;
   width: 100%;
   min-height: 44px;
   max-height: 220px;
@@ -510,5 +595,15 @@
   }
   .userColumn {
     max-width: 92%;
+  }
+}
+
+/* The popup is short: let the first screen fit without scrolling. */
+@media (max-height: 640px) {
+  .welcome {
+    padding-top: 8px;
+  }
+  .suggestions {
+    margin-top: 16px;
   }
 }

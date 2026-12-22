@@ -12,6 +12,7 @@ const PATHS = {
   trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
   close: 'M6 6l12 12M18 6 6 18',
   chevronDown: 'm6 9 6 6 6-6',
+  arrowDown: 'M12 5v14M6 13l6 6 6-6',
   chevronRight: 'm9 6 6 6-6 6',
   menu: 'M4 6h16M4 12h16M4 18h16',
   search: 'm20 20-4.5-4.5M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14Z',

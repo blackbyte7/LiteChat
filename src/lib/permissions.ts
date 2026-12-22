@@ -1,5 +1,11 @@
 import type { ProviderId, Settings } from './types';
 
+/** The manifest only lets the extension ask for plain-HTTP access to this computer. */
+export function isLocalUrl(url: string): boolean {
+  const u = URL.parse(url);
+  return u?.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1');
+}
+
 /**
  * OpenRouter and Ollama are optional host permissions, requested from a click
  * in Settings, so users of the other providers never grant them.

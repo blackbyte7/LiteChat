@@ -1,12 +1,15 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { BetaMessageParam, BetaContentBlockParam, BetaMessageStreamParams } from '@anthropic-ai/sdk/resources/beta/messages/messages';
-import type { RemoteModel } from '../../lib/types';
+import type { Effort, RemoteModel } from '../../lib/types';
 import { normalizeTurns, type HistoryMessage, type Provider, type ProviderAuth, type ProviderRequest, type StreamEvent } from './types';
 
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 const DEFAULT_MAX_TOKENS = 64_000;
 
 type ImageMediaType = 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp';
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const satisfies readonly Effort[];
+type AnthropicEffort = (typeof EFFORTS)[number];
+
 const SUPPORTED_IMAGES = new Set<string>(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
 
 function client({ apiKey }: ProviderAuth): Anthropic {
@@ -53,10 +56,8 @@ export function buildAnthropicParams(req: ProviderRequest): BetaMessageStreamPar
   if (req.systemPrompt.trim()) params.system = req.systemPrompt;
   // Sampling parameters (temperature/top_p/top_k) are rejected on API version
   // 2026-10-21, so none are sent. Depth is controlled with effort instead.
-  if (!model.custom) {
-    params.thinking = { type: 'adaptive', display: req.showReasoning ? 'summarized' : 'omitted' };
-    if (req.effort) params.output_config = { effort: req.effort as 'low' | 'medium' | 'high' | 'xhigh' | 'max' };
-  }
+  if (model.reasoning) params.thinking = { type: 'adaptive', display: req.showReasoning ? 'summarized' : 'omitted' };
+  if (req.effort) params.output_config = { effort: req.effort as AnthropicEffort };
   if (model.fallbacks) {
     // On a policy decline the API retries on its default fallback model in the same call.
     params.betas = [FALLBACK_BETA];
@@ -109,8 +110,18 @@ export const anthropicProvider: Provider = {
   async listModels(auth, signal): Promise<RemoteModel[]> {
     const out: RemoteModel[] = [];
     for await (const m of client(auth).models.list({ limit: 100 }, { signal })) {
-      const info = m as typeof m & { max_input_tokens?: number | null };
-      out.push({ id: m.id, name: m.display_name, contextWindow: info.max_input_tokens ?? undefined, vision: true });
+      if (m.lifecycle === 'retired') continue;
+      const can = m.capabilities;
+      out.push({
+        id: m.id,
+        name: m.display_name,
+        contextWindow: m.max_input_tokens ?? undefined,
+        maxOutput: m.max_tokens ?? undefined,
+        vision: can?.image_input.supported ?? true,
+        documents: can?.pdf_input.supported ?? true,
+        reasoning: can?.thinking.types.adaptive.supported ?? false,
+        efforts: can?.effort.supported ? EFFORTS.filter((e) => can.effort[e]?.supported) : [],
+      });
     }
     return out;
   },

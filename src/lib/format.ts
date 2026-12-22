@@ -1,4 +1,4 @@
-import type { Chat } from './types';
+import type { Chat, RemoteModels } from './types';
 import { resolveModel } from './models';
 
 /** Rough, provider-neutral estimate (≈ 4 characters per token for English text). */
@@ -16,6 +16,29 @@ export function formatTime(iso: string, now = new Date()): string {
     : date.toLocaleDateString([], { month: 'short', day: 'numeric', year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
 }
 
+export function formatDuration(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+}
+
+/** Plain text around the first match of `query` (case-insensitive), or null without a match. */
+export function snippetAround(text: string, query: string, before = 24, length = 90): string | null {
+  const at = text.toLowerCase().indexOf(query.toLowerCase());
+  if (at < 0 || !query) return null;
+  let start = Math.max(0, at - before);
+  if (start > 0) {
+    // Begin at a whole word when there is one before the match.
+    const space = text.slice(start, at).search(/\s/);
+    if (space >= 0) start += space + 1;
+  }
+  const part = text
+    .slice(start, start + length)
+    .replace(/\*\*|`+|^#+ /gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return `${start > 0 ? '…' : ''}${part}${start + length < text.length ? '…' : ''}`;
+}
+
 export function groupLabel(iso: string, now = new Date()): string {
   const date = new Date(iso);
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -28,15 +51,16 @@ export function groupLabel(iso: string, now = new Date()): string {
   return date.toLocaleDateString([], { month: 'long', year: 'numeric' });
 }
 
-export function chatToMarkdown(chat: Chat): string {
+export function chatToMarkdown(chat: Chat, remote?: RemoteModels): string {
   const lines: string[] = [`# ${chat.title}`, ''];
-  lines.push(`*Exported from LiteChat · ${resolveModel(chat.model).name} · ${new Date(chat.createdAt).toLocaleString()}*`, '');
+  lines.push(`*Exported from LiteChat · ${resolveModel(chat.model, remote).name} · ${new Date(chat.createdAt).toLocaleString()}*`, '');
   for (const m of chat.messages) {
     if (m.role === 'user') {
       lines.push('## You', '');
       if (m.images?.length) lines.push(`*[${m.images.length} image${m.images.length > 1 ? 's' : ''} attached]*`, '');
+      if (m.files?.length) lines.push(`*[Attached: ${m.files.map((f) => f.name).join(', ')}]*`, '');
     } else {
-      const name = m.model ? resolveModel(m.model).name : 'Assistant';
+      const name = m.model ? resolveModel(m.model, remote).name : 'Assistant';
       lines.push(`## ${name}`, '');
     }
     if (m.content) lines.push(m.content, '');

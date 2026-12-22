@@ -55,7 +55,7 @@ export async function seedStorage(worker: Worker, items: Record<string, unknown>
 }
 
 /** A canned Anthropic streaming reply, in the server-sent-events format the SDK parses. */
-export function anthropicStream(text: string, model = 'claude-opus-5-5'): string {
+export function anthropicStream(text: string, model = 'claude-opus-5-6'): string {
   const events: object[] = [
     {
       type: 'message_start',

@@ -1,3 +1,4 @@
+import { defineConfig, globalIgnores } from 'eslint/config';
 import js from '@eslint/js';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
@@ -6,8 +7,8 @@ import reactRefresh from 'eslint-plugin-react-refresh';
 
 const unusedVars = ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }];
 
-export default tseslint.config(
-  { ignores: ['dist', 'node_modules', 'repomix-output.txt', 'test-results', 'playwright-report'] },
+export default defineConfig(
+  globalIgnores(['dist', 'test-results', 'playwright-report']),
   {
     // Extension code: React + browser/service-worker globals.
     files: ['src/**/*.{ts,tsx}', 'dev/**/*.{ts,tsx}'],

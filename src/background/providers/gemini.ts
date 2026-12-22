@@ -29,10 +29,14 @@ export function toGeminiContents(history: HistoryMessage[]): Content[] {
 }
 
 export function buildGeminiParams(req: ProviderRequest, signal?: AbortSignal): GenerateContentParameters {
-  const config: NonNullable<GenerateContentParameters['config']> = { abortSignal: signal };
+  const config: NonNullable<GenerateContentParameters['config']> = {
+    abortSignal: signal,
+    // Projects created since 2026-10-26 log requests on Google's side unless told otherwise.
+    store: false,
+  };
   if (req.systemPrompt.trim()) config.systemInstruction = req.systemPrompt;
   if (req.maxOutputTokens) config.maxOutputTokens = req.maxOutputTokens;
-  if (!req.model.custom) {
+  if (req.model.reasoning) {
     const level = req.effort ? THINKING_LEVELS[req.effort] : undefined;
     config.thinkingConfig = {
       includeThoughts: req.showReasoning,
@@ -50,11 +54,11 @@ const FINISH_NOTES: Partial<Record<FinishReason, string>> = {
   [FinishReason.PROHIBITED_CONTENT]: 'Gemini stopped the reply (prohibited content).',
 };
 
-/** Text-generation models only (not embeddings, TTS, image, live or audio models). */
+/** Text-generation models only (not embeddings, TTS, image, video, live or audio models). */
 export function isGeminiChatModel(id: string, actions: string[] | undefined): boolean {
   if (!id.startsWith('gemini-')) return false;
   if (actions && !actions.includes('generateContent')) return false;
-  return !/(embedding|tts|image|live|audio|transcribe|translate|robotics|computer-use)/.test(id);
+  return !/(embedding|tts|image|nano-banana|omni|decision|live|audio|transcribe|translate|robotics|computer-use)/.test(id);
 }
 
 export const geminiProvider: Provider = {
@@ -103,7 +107,14 @@ export const geminiProvider: Provider = {
     for await (const m of pager) {
       const id = (m.name ?? '').replace(/^models\//, '');
       if (!isGeminiChatModel(id, m.supportedActions)) continue;
-      out.push({ id, name: m.displayName, contextWindow: m.inputTokenLimit, vision: true });
+      out.push({
+        id,
+        name: m.displayName,
+        contextWindow: m.inputTokenLimit,
+        maxOutput: m.outputTokenLimit,
+        vision: true,
+        reasoning: m.thinking ?? false,
+      });
     }
     return out;
   },

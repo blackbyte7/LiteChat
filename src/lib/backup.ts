@@ -14,6 +14,7 @@ export interface Backup {
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isString = (v: unknown): v is string => typeof v === 'string';
+const isDate = (v: unknown): v is string => isString(v) && !Number.isNaN(Date.parse(v));
 const STATUSES: MessageStatus[] = ['done', 'stopped', 'error', 'interrupted', 'streaming'];
 
 function sanitizeRef(v: unknown): ModelRef | null {
@@ -32,11 +33,11 @@ function sanitizeMessage(v: unknown): ChatMessage | null {
     id: v.id,
     role: v.role,
     content: isString(v.content) ? v.content : '',
-    createdAt: isString(v.createdAt) ? v.createdAt : new Date(0).toISOString(),
+    createdAt: isDate(v.createdAt) ? v.createdAt : new Date(0).toISOString(),
   };
   if (Array.isArray(v.images)) m.images = v.images.filter(isString);
   if (Array.isArray(v.files)) m.files = v.files.map(sanitizeFile).filter((f): f is FileAttachment => !!f);
-  if (isString(v.editedAt)) m.editedAt = v.editedAt;
+  if (isDate(v.editedAt)) m.editedAt = v.editedAt;
   if (m.role === 'assistant') {
     const model = sanitizeRef(v.model);
     if (model) m.model = model;
@@ -46,6 +47,7 @@ function sanitizeMessage(v: unknown): ChatMessage | null {
     for (const key of ['error', 'reasoning', 'finishNote', 'servedBy'] as const) {
       if (isString(v[key])) m[key] = v[key];
     }
+    if (typeof v.thinkingMs === 'number') m.thinkingMs = v.thinkingMs;
     const u = v.usage;
     if (isObject(u) && typeof u.input === 'number' && typeof u.output === 'number') m.usage = { input: u.input, output: u.output };
   }
@@ -57,13 +59,13 @@ export function sanitizeChat(v: unknown): Chat | null {
   if (!isObject(v) || !isString(v.id) || !Array.isArray(v.messages)) return null;
   const model = sanitizeRef(v.model);
   if (!model) return null;
-  const createdAt = isString(v.createdAt) ? v.createdAt : new Date().toISOString();
+  const createdAt = isDate(v.createdAt) ? v.createdAt : new Date().toISOString();
   const chat: Chat = {
     id: v.id,
     title: isString(v.title) && v.title.trim() ? v.title.trim().slice(0, 120) : 'Imported chat',
     model,
     createdAt,
-    updatedAt: isString(v.updatedAt) ? v.updatedAt : createdAt,
+    updatedAt: isDate(v.updatedAt) ? v.updatedAt : createdAt,
     messages: v.messages.map(sanitizeMessage).filter((m): m is ChatMessage => !!m),
   };
   if (isString(v.systemPrompt)) chat.systemPrompt = v.systemPrompt;

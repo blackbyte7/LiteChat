@@ -10,6 +10,7 @@ import { normalizeKeys, normalizeSettings } from './settings';
  *   img:<id>        image data URL   (immutable once written)
  *   file:<id>       PDF/text data URL (immutable once written)
  *   remoteModels    RemoteModels     models listed by each provider's API
+ *   orphans         OrphanScan       attachments no chat referenced at the last scan
  *   schemaVersion   number
  *
  * Chats are written only by the service worker, so streaming updates and UI
@@ -20,6 +21,7 @@ export const KEY_API_KEYS = 'apiKeys';
 export const KEY_INDEX = 'chatIndex';
 export const KEY_SCHEMA = 'schemaVersion';
 export const KEY_REMOTE_MODELS = 'remoteModels';
+export const KEY_ORPHANS = 'orphans';
 export const SCHEMA_VERSION = 2;
 
 export const chatKey = (id: string) => `chat:${id}`;
@@ -33,6 +35,7 @@ export interface KV {
   get(keys: string | string[] | null): Promise<Record<string, unknown>>;
   set(items: Record<string, unknown>): Promise<void>;
   remove(keys: string | string[]): Promise<void>;
+  getKeys(): Promise<string[]>;
 }
 
 export const local = (): KV => chrome.storage.local as unknown as KV;
@@ -44,6 +47,18 @@ export async function getSettings(area: KV = local()): Promise<Settings> {
 
 export async function saveSettings(settings: Settings, area: KV = local()): Promise<void> {
   await area.set({ [KEY_SETTINGS]: settings });
+}
+
+let settingsTail: Promise<unknown> = Promise.resolve();
+
+/**
+ * Apply one change to the stored settings. Changes are applied one at a time to
+ * the latest stored value, so two quick edits never overwrite each other.
+ */
+export function updateSettings(change: (s: Settings) => Settings, area: KV = local()): Promise<void> {
+  const run = settingsTail.then(async () => saveSettings(change(await getSettings(area)), area));
+  settingsTail = run.catch(() => undefined);
+  return run;
 }
 
 export async function getApiKeys(area: KV = local()): Promise<ApiKeys> {
@@ -177,10 +192,37 @@ export async function removeChat(id: string, area: KV = local()): Promise<void> 
 }
 
 export async function removeAllChats(area: KV = local()): Promise<void> {
-  const all = await area.get(null);
-  const keys = Object.keys(all).filter((k) => isChatKey(k) || isBlobKey(k));
+  const keys = (await area.getKeys()).filter((k) => isChatKey(k) || isBlobKey(k));
   await area.set({ [KEY_INDEX]: [] });
   if (keys.length) await area.remove(keys);
+}
+
+interface OrphanScan {
+  at: string;
+  keys: string[];
+}
+
+const ORPHAN_SCAN_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Remove attachments no chat refers to (for example, of a message that was never
+ * sent). A page stores attachments just before it sends their message, so an
+ * orphan is only removed when the previous scan, a day or more ago, saw it too.
+ */
+export async function collectOrphans(area: KV = local(), now = Date.now()): Promise<number> {
+  const previous = (await area.get(KEY_ORPHANS))[KEY_ORPHANS] as OrphanScan | undefined;
+  if (previous && now - Date.parse(previous.at) < ORPHAN_SCAN_INTERVAL_MS) return 0;
+
+  const keys = await area.getKeys();
+  const chats = await area.get(keys.filter(isChatKey));
+  const used = new Set(Object.values(chats).flatMap((c) => attachmentKeysOf(c as Chat)));
+  const orphans = keys.filter((k) => isBlobKey(k) && !used.has(k));
+  const seenBefore = new Set(previous?.keys);
+  const expired = orphans.filter((k) => seenBefore.has(k));
+  if (expired.length) await area.remove(expired);
+  const scan: OrphanScan = { at: new Date(now).toISOString(), keys: orphans.filter((k) => !seenBefore.has(k)) };
+  await area.set({ [KEY_ORPHANS]: scan });
+  return expired.length;
 }
 
 /** Bytes used by chrome.storage.local, when the API is available. */

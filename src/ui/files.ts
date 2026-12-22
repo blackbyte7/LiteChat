@@ -49,10 +49,15 @@ export function formatBytes(n: number): string {
   return `${n} B`;
 }
 
-/** Open a stored data URL (e.g. a PDF) in a new tab; Chrome blocks navigating to data: URLs directly. */
-export async function openDataUrl(dataUrl: string) {
-  const blob = await (await fetch(dataUrl)).blob();
-  const url = URL.createObjectURL(blob);
+/**
+ * Open a stored attachment in a new tab; Chrome blocks navigating to data: URLs
+ * directly. A blob: URL has this extension's origin, so the type is limited to
+ * PDF and plain text (an imported backup could contain anything, e.g. HTML).
+ */
+export async function openAttachment(dataUrl: string, mediaType: string) {
+  const bytes = await (await fetch(dataUrl)).arrayBuffer();
+  const type = mediaType === 'application/pdf' ? mediaType : 'text/plain;charset=utf-8';
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
   window.open(url, '_blank', 'noopener');
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

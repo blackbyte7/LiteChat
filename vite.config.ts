@@ -8,7 +8,7 @@ export default defineConfig({
   // React Compiler (stable Babel build) memoizes components automatically.
   plugins: [react(), babel({ presets: [reactCompilerPreset()] }), crx({ manifest })],
   build: {
-    target: 'chrome116',
+    target: 'chrome130',
     outDir: 'dist',
     emptyOutDir: true,
     sourcemap: false,

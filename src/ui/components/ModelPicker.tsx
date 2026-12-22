@@ -30,6 +30,7 @@ export function ModelPicker({ value, onChange, settings, keys, remote, disabled,
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const listId = useId();
   const current = resolveModel(value, remote);
   const models = listModels(settings, remote);
@@ -43,7 +44,10 @@ export function ModelPicker({ value, onChange, settings, keys, remote, disabled,
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
+        // Chrome would also close the popup.
+        e.preventDefault();
         setOpen(false);
+        triggerRef.current?.focus();
       }
     };
     document.addEventListener('pointerdown', onPointer);
@@ -71,6 +75,7 @@ export function ModelPicker({ value, onChange, settings, keys, remote, disabled,
     onChange({ provider: m.provider, model: m.model });
     setOpen(false);
     setQuery('');
+    triggerRef.current?.focus();
   };
 
   const renderOption = (m: ModelInfo) => {
@@ -93,6 +98,7 @@ export function ModelPicker({ value, onChange, settings, keys, remote, disabled,
   return (
     <div className={styles.root} ref={rootRef}>
       <button
+        ref={triggerRef}
         type="button"
         className={styles.trigger}
         onClick={() => setOpen((o) => !o)}
@@ -103,7 +109,7 @@ export function ModelPicker({ value, onChange, settings, keys, remote, disabled,
         aria-label={`Model: ${current.name}`}
         title={disabled ? 'The model can be changed when the reply is finished' : 'Choose model'}
       >
-        <span className={styles.dot} data-provider={value.provider} />
+        <span className="provider-dot" data-provider={value.provider} />
         <span className={styles.triggerLabel}>{current.name}</span>
         <Icon name="chevronDown" size={14} />
       </button>
@@ -133,9 +139,10 @@ export function ModelPicker({ value, onChange, settings, keys, remote, disabled,
           <div className={styles.list} role="listbox" id={listId} aria-label="Models" ref={listRef}>
             {PROVIDERS.map((provider) => {
               const all = models.filter((m) => m.provider === provider);
-              const primary = all.filter((m) => !m.remote || LIST_ONLY_PROVIDERS.includes(provider));
-              const more = all.filter((m) => m.remote && !LIST_ONLY_PROVIDERS.includes(provider));
-              const showMore = !!q || !!expanded[provider];
+              const isMore = (m: ModelInfo) => m.previous || (m.remote && !LIST_ONLY_PROVIDERS.includes(provider));
+              const primary = all.filter((m) => !isMore(m));
+              const more = all.filter(isMore);
+              const showMore = !!q || (expanded[provider] ?? more.some((m) => sameModel(m, value)));
               let visible = q ? all.filter((m) => matches(m, q)) : [...primary, ...(showMore ? more : [])];
               const hidden = Math.max(0, visible.length - MAX_PER_GROUP);
               visible = visible.slice(0, MAX_PER_GROUP);
@@ -143,7 +150,7 @@ export function ModelPicker({ value, onChange, settings, keys, remote, disabled,
               return (
                 <div key={provider} className={styles.group} role="group" aria-label={PROVIDER_LABELS[provider]}>
                   <div className={styles.groupLabel}>
-                    <span className={styles.dot} data-provider={provider} />
+                    <span className="provider-dot" data-provider={provider} />
                     {PROVIDER_LABELS[provider]}
                     {!isConfigured(provider, keys) && <span className={`badge ${styles.noKey}`}>No API key</span>}
                   </div>
@@ -153,7 +160,7 @@ export function ModelPicker({ value, onChange, settings, keys, remote, disabled,
                     <button
                       type="button"
                       className={styles.moreToggle}
-                      onClick={() => setExpanded((e) => ({ ...e, [provider]: !e[provider] }))}
+                      onClick={() => setExpanded((e) => ({ ...e, [provider]: !showMore }))}
                       aria-expanded={showMore}
                     >
                       <Icon name={showMore ? 'chevronDown' : 'chevronRight'} size={13} />
